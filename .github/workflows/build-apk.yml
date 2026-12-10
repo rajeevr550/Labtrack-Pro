@@ -38,18 +38,18 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore || rm -f debug.keystore
-          fi
-          if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
+            if [ ! -s debug.keystore ]; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 secret is set, but failed to base64-decode cleanly."
+              exit 1
+            fi
+          elif [ -s debug.keystore.base64 ]; then
             cat debug.keystore.base64 | tr -d '[:space:]' | base64 -d > debug.keystore || rm -f debug.keystore
           fi
           if [ ! -s debug.keystore ]; then
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret & debug.keystore.base64 missing; generating fallback keystore (Google Sign-In SHA-1 will mismatch!)"
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing DEBUG_KEYSTORE_BASE64 GitHub Secret (and no debug.keystore in repo). Add DEBUG_KEYSTORE_BASE64 in Repo Settings -> Secrets and variables -> Actions, then re-run."
+            exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA1:|SHA256:" || true
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
       - name: Prepare Google Services config
         env:
