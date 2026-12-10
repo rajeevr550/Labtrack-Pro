@@ -13,10 +13,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Android SDK 36.1 & licenses
@@ -50,7 +50,7 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleDebug \
             --no-configuration-cache \
-            --stacktrace \
+            --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             2>&1 | tee gradle-build.log
@@ -58,8 +58,8 @@ jobs:
       - name: Print build failure details
         if: failure()
         run: |
-          echo "=== LAST 80 LINES OF GRADLE LOG ==="
-          tail -n 80 gradle-build.log || true
+          echo "=== BUILD FAILURE SUMMARY ==="
+          tail -n 60 gradle-build.log || true
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
