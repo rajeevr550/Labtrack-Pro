@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user pointer to active diagnostic center workspace",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activeCenterId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "activeCenterId", "createdAt", "updatedAt"]
+    },
+    "CenterInvite": {
+      "title": "CenterInvite",
+      "description": "6-character invite code mapping to a center workspace for multi-device sync",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string" },
+        "centerId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["joinCode", "centerId", "ownerId", "createdAt"]
+    },
+    "CenterWorkspace": {
+      "title": "CenterWorkspace",
+      "description": "Shared diagnostic center profile and authorized device member list",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "joinCode": { "type": "string" },
+        "centerName": { "type": "string" },
+        "centerAddress": { "type": "string" },
+        "centerPhone": { "type": "string" },
+        "defaultDeliveryWindow": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "joinCode", "centerName", "centerAddress", "centerPhone", "defaultDeliveryWindow", "createdAt", "updatedAt"]
+    },
+    "TestCatalog": {
+      "title": "TestCatalog",
+      "description": "Master diagnostic test catalog item with patient MRP and B2B cost",
+      "type": "object",
+      "properties": {
+        "centerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "mrpRate": { "type": "number" },
+        "b2bCost": { "type": "number" },
+        "defaultSampleType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["centerId", "memberUids", "name", "category", "mrpRate", "b2bCost", "defaultSampleType", "createdAt", "updatedAt"]
+    },
+    "Doctor": {
+      "title": "Doctor",
+      "description": "Referring doctor with commission configuration",
+      "type": "object",
+      "properties": {
+        "centerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "clinicName": { "type": "string" },
+        "specialty": { "type": "string" },
+        "phone": { "type": "string" },
+        "selfDirect": { "type": "boolean" },
+        "commissionType": { "type": "string", "enum": ["PERCENTAGE", "FIXED"] },
+        "commissionValue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["centerId", "memberUids", "name", "clinicName", "specialty", "phone", "selfDirect", "commissionType", "commissionValue", "createdAt", "updatedAt"]
+    },
+    "PartnerLab": {
+      "title": "PartnerLab",
+      "description": "Outsourced partner lab or in-house processing unit",
+      "type": "object",
+      "properties": {
+        "centerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "inHouse": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["centerId", "memberUids", "name", "contactPerson", "phone", "inHouse", "createdAt", "updatedAt"]
+    },
+    "SampleRecord": {
+      "title": "SampleRecord",
+      "description": "Patient sample registration, billing, lab forwarding, doctor commission, and report delivery record",
+      "type": "object",
+      "properties": {
+        "centerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "sampleId": { "type": "string" },
+        "collectedAtMillis": { "type": "integer" },
+        "patientName": { "type": "string" },
+        "age": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other"] },
+        "mobile": { "type": "string" },
+        "address": { "type": "string" },
+        "doctorId": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "doctorCommission": { "type": "number" },
+        "commissionStatus": { "type": "string", "enum": ["UNPAID", "PAID"] },
+        "commissionPaidAtMillis": { "type": "integer" },
+        "partnerLabId": { "type": "string" },
+        "partnerLabName": { "type": "string" },
+        "sampleTypes": { "type": "array" },
+        "dispatchStatus": { "type": "string", "enum": ["Received at Center", "Dispatched to Lab", "Report Received from Lab"] },
+        "selectedTests": { "type": "array" },
+        "totalPrice": { "type": "number" },
+        "discount": { "type": "number" },
+        "netPayable": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Card", "Due"] },
+        "reportStatus": { "type": "string", "enum": ["Undelivered", "Delivered"] },
+        "reportDeliveredAtMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "centerId", "memberUids", "sampleId", "collectedAtMillis", "patientName",
+        "age", "gender", "mobile", "address", "doctorId", "doctorName",
+        "doctorCommission", "commissionStatus", "partnerLabId", "partnerLabName",
+        "sampleTypes", "dispatchStatus", "selectedTests", "totalPrice", "discount",
+        "netPayable", "paidAmount", "balanceDue", "paymentMode", "reportStatus",
+        "notes", "createdByUid", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User workspace membership pointer"
+    },
+    "/center_invites/{joinCode}": {
+      "schema": { "$ref": "#/entities/CenterInvite" },
+      "description": "Center invite code lookup document"
+    },
+    "/centers/{centerId}": {
+      "schema": { "$ref": "#/entities/CenterWorkspace" },
+      "description": "Shared diagnostic center workspace"
+    },
+    "/centers/{centerId}/tests/{testId}": {
+      "schema": { "$ref": "#/entities/TestCatalog" },
+      "description": "Master test price catalog for the center"
+    },
+    "/centers/{centerId}/doctors/{doctorId}": {
+      "schema": { "$ref": "#/entities/Doctor" },
+      "description": "Referring doctors and commission configuration"
+    },
+    "/centers/{centerId}/partner_labs/{labId}": {
+      "schema": { "$ref": "#/entities/PartnerLab" },
+      "description": "Partner laboratories for sample forwarding"
+    },
+    "/centers/{centerId}/samples/{sampleDocId}": {
+      "schema": { "$ref": "#/entities/SampleRecord" },
+      "description": "Patient sample records synced across center devices"
+    }
+  }
+}

@@ -1,0 +1,389 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidMemberList(members) {
+      return members is list && members.size() >= 1 && members.size() <= 10 && members[0] is string;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.activeCenterId is string && isValidId(data.activeCenterId) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120));
+    }
+
+    function isValidCenterInvite(data) {
+      return isValidInviteCode(data.joinCode) &&
+             data.centerId is string && isValidId(data.centerId) &&
+             data.ownerId is string && isValidId(data.ownerId);
+    }
+
+    function isValidCenter(data) {
+      return data.ownerId is string && isValidId(data.ownerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.ownerId in data.memberUids &&
+             isValidInviteCode(data.joinCode) &&
+             data.centerName is string && data.centerName.size() >= 1 && data.centerName.size() <= 120 &&
+             data.centerAddress is string && data.centerAddress.size() <= 250 &&
+             data.centerPhone is string && data.centerPhone.size() <= 30 &&
+             data.defaultDeliveryWindow is string && data.defaultDeliveryWindow.size() <= 80;
+    }
+
+    function isValidTestCatalog(data) {
+      return data.centerId is string && isValidId(data.centerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category.size() <= 80 &&
+             data.mrpRate is number && data.mrpRate >= 0 && data.mrpRate <= 1000000 &&
+             data.b2bCost is number && data.b2bCost >= 0 && data.b2bCost <= 1000000 &&
+             data.defaultSampleType is string && data.defaultSampleType.size() >= 1 && data.defaultSampleType.size() <= 50;
+    }
+
+    function isValidDoctor(data) {
+      return data.centerId is string && isValidId(data.centerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.clinicName is string && data.clinicName.size() <= 150 &&
+             data.specialty is string && data.specialty.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.selfDirect is bool &&
+             data.commissionType in ['PERCENTAGE', 'FIXED'] &&
+             data.commissionValue is number && data.commissionValue >= 0 && data.commissionValue <= 100000;
+    }
+
+    function isValidPartnerLab(data) {
+      return data.centerId is string && isValidId(data.centerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.contactPerson is string && data.contactPerson.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.inHouse is bool;
+    }
+
+    function isValidSampleRecord(data) {
+      return data.centerId is string && isValidId(data.centerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.sampleId is string && data.sampleId.size() >= 1 && data.sampleId.size() <= 60 &&
+             data.collectedAtMillis is int && data.collectedAtMillis > 0 &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
+             data.age is int && data.age >= 1 && data.age <= 150 &&
+             data.gender in ['Male', 'Female', 'Other'] &&
+             data.mobile is string && data.mobile.size() <= 20 &&
+             data.address is string && data.address.size() <= 200 &&
+             data.doctorId is string && data.doctorId.size() <= 128 &&
+             data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 120 &&
+             data.doctorCommission is number && data.doctorCommission >= 0 && data.doctorCommission <= 1000000 &&
+             data.commissionStatus in ['UNPAID', 'PAID'] &&
+             (!('commissionPaidAtMillis' in data) || (data.commissionPaidAtMillis is int && data.commissionPaidAtMillis >= 0)) &&
+             data.partnerLabId is string && data.partnerLabId.size() <= 128 &&
+             data.partnerLabName is string && data.partnerLabName.size() >= 1 && data.partnerLabName.size() <= 120 &&
+             data.sampleTypes is list && data.sampleTypes.size() <= 10 && (data.sampleTypes.size() == 0 || data.sampleTypes[0] is string) &&
+             data.dispatchStatus in ['Received at Center', 'Dispatched to Lab', 'Report Received from Lab'] &&
+             data.selectedTests is list && data.selectedTests.size() >= 1 && data.selectedTests.size() <= 50 && data.selectedTests[0] is map &&
+             data.totalPrice is number && data.totalPrice >= 0 &&
+             data.discount is number && data.discount >= 0 &&
+             data.netPayable is number && data.netPayable >= 0 &&
+             data.paidAmount is number && data.paidAmount >= 0 &&
+             data.balanceDue is number && data.balanceDue >= 0 &&
+             data.paymentMode in ['Cash', 'UPI', 'Card', 'Due'] &&
+             data.reportStatus in ['Undelivered', 'Delivered'] &&
+             (!('reportDeliveredAtMillis' in data) || (data.reportDeliveredAtMillis is int && data.reportDeliveredAtMillis >= 0)) &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdByUid is string && isValidId(data.createdByUid);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'activeCenterId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'activeCenterId', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['activeCenterId', 'email', 'displayName', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /center_invites/{joinCode} {
+      allow get: if isSignedIn() && isValidInviteCode(joinCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(joinCode) &&
+                       incoming().joinCode == joinCode &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['joinCode', 'centerId', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['joinCode', 'centerId', 'ownerId', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       isValidCenterInvite(incoming());
+
+      allow update, delete: if isSignedIn() && isValidInviteCode(joinCode) && existing().ownerId == request.auth.uid;
+    }
+
+    match /centers/{centerId} {
+      allow get: if isSignedIn() && isValidId(centerId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(centerId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'memberUids', 'joinCode', 'centerName',
+                         'centerAddress', 'centerPhone', 'defaultDeliveryWindow',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'memberUids', 'joinCode', 'centerName',
+                         'centerAddress', 'centerPhone', 'defaultDeliveryWindow',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCenter(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(centerId) &&
+                       isValidCenter(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Action 1: Existing member updates center settings or removes a member
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().joinCode == existing().joinCode &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'centerName', 'centerAddress', 'centerPhone',
+                             'defaultDeliveryWindow', 'memberUids', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: New device joins center using invite joinCode (max 10 members)
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           incoming().joinCode == existing().joinCode &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           exists(/databases/$(database)/documents/center_invites/$(existing().joinCode))
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(centerId) && existing().ownerId == request.auth.uid;
+
+      match /tests/{testId} {
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(testId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(testId) &&
+                         incoming().centerId == centerId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['centerId', 'memberUids', 'name', 'category', 'mrpRate', 'b2bCost', 'defaultSampleType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['centerId', 'memberUids', 'name', 'category', 'mrpRate', 'b2bCost', 'defaultSampleType', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidTestCatalog(incoming()) &&
+                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(testId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidTestCatalog(incoming()) &&
+                         incoming().centerId == existing().centerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'category', 'mrpRate', 'b2bCost', 'defaultSampleType', 'memberUids', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(testId) && request.auth.uid in existing().memberUids;
+      }
+
+      match /doctors/{doctorId} {
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(doctorId) &&
+                         incoming().centerId == centerId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'centerId', 'memberUids', 'name', 'clinicName', 'specialty',
+                           'phone', 'selfDirect', 'commissionType', 'commissionValue',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'centerId', 'memberUids', 'name', 'clinicName', 'specialty',
+                           'phone', 'selfDirect', 'commissionType', 'commissionValue',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDoctor(incoming()) &&
+                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(doctorId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidDoctor(incoming()) &&
+                         incoming().centerId == existing().centerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'clinicName', 'specialty', 'phone',
+                           'commissionType', 'commissionValue', 'memberUids', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) && request.auth.uid in existing().memberUids && existing().selfDirect == false;
+      }
+
+      match /partner_labs/{labId} {
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(labId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(labId) &&
+                         incoming().centerId == centerId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['centerId', 'memberUids', 'name', 'contactPerson', 'phone', 'inHouse', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['centerId', 'memberUids', 'name', 'contactPerson', 'phone', 'inHouse', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidPartnerLab(incoming()) &&
+                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(labId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidPartnerLab(incoming()) &&
+                         incoming().centerId == existing().centerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'contactPerson', 'phone', 'memberUids', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(labId) && request.auth.uid in existing().memberUids && existing().inHouse == false;
+      }
+
+      match /samples/{sampleDocId} {
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(sampleDocId) &&
+                         incoming().centerId == centerId &&
+                         incoming().createdByUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'centerId', 'memberUids', 'sampleId', 'collectedAtMillis', 'patientName',
+                           'age', 'gender', 'mobile', 'address', 'doctorId', 'doctorName',
+                           'doctorCommission', 'commissionStatus', 'partnerLabId', 'partnerLabName',
+                           'sampleTypes', 'dispatchStatus', 'selectedTests', 'totalPrice', 'discount',
+                           'netPayable', 'paidAmount', 'balanceDue', 'paymentMode', 'reportStatus',
+                           'notes', 'createdByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'centerId', 'memberUids', 'sampleId', 'collectedAtMillis', 'patientName',
+                           'age', 'gender', 'mobile', 'address', 'doctorId', 'doctorName',
+                           'doctorCommission', 'commissionStatus', 'commissionPaidAtMillis',
+                           'partnerLabId', 'partnerLabName', 'sampleTypes', 'dispatchStatus',
+                           'selectedTests', 'totalPrice', 'discount', 'netPayable', 'paidAmount',
+                           'balanceDue', 'paymentMode', 'reportStatus', 'reportDeliveredAtMillis',
+                           'notes', 'createdByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSampleRecord(incoming()) &&
+                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(sampleDocId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidSampleRecord(incoming()) &&
+                         incoming().centerId == existing().centerId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         (
+                           // Action 1: Full record edit
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'sampleId', 'collectedAtMillis', 'patientName', 'age', 'gender',
+                             'mobile', 'address', 'doctorId', 'doctorName', 'doctorCommission',
+                             'commissionStatus', 'commissionPaidAtMillis', 'partnerLabId',
+                             'partnerLabName', 'sampleTypes', 'dispatchStatus', 'selectedTests',
+                             'totalPrice', 'discount', 'netPayable', 'paidAmount', 'balanceDue',
+                             'paymentMode', 'reportStatus', 'reportDeliveredAtMillis', 'notes',
+                             'memberUids', 'updatedAt'
+                           ]) ||
+                           // Action 2: Report delivery status toggle
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'reportStatus', 'reportDeliveredAtMillis', 'dispatchStatus', 'updatedAt'
+                           ]) ||
+                           // Action 3: Dispatch status update
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'dispatchStatus', 'updatedAt'
+                           ]) ||
+                           // Action 4: Collect balance due
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'paidAmount', 'balanceDue', 'paymentMode', 'updatedAt'
+                           ]) ||
+                           // Action 5: Settle doctor commission
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'commissionStatus', 'commissionPaidAtMillis', 'updatedAt'
+                           ]) ||
+                           // Action 6: Sync memberUids when new phone joins center
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) && request.auth.uid in existing().memberUids;
+      }
+    }
+  }
+}

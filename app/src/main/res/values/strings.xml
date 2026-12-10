@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">LabTrack Pro</string>
+    <string name="app_subtitle">Diagnostic &amp; Sample Management</string>
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_samples">Tracking</string>
+    <string name="nav_new_entry">New Sample</string>
+    <string name="nav_settings">Masters</string>
+    <string name="action_new_sample">+ New Sample Entry</string>
+    <string name="action_print_receipt">Print Receipt</string>
+    <string name="action_whatsapp">WhatsApp</string>
+    <string name="action_export_csv">Export CSV / Excel</string>
+    <string name="action_backup_json">Backup JSON</string>
+    <string name="action_restore_json">Restore JSON</string>
+</resources>

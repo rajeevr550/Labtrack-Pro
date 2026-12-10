@@ -1,0 +1,6 @@
+{
+  "name": "LabTrack Pro",
+  "description": "Diagnostic and pathology sample management system for tracking samples, lab forwarding, doctor referrals, test billing, receipts, and report delivery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
