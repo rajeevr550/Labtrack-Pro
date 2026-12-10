@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -68,6 +70,9 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             2>&1 | tee gradle-build.log
 
+      - name: Prepare LabTrack-Pro.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk LabTrack-Pro.apk
+
       - name: Print build failure details
         if: failure()
         run: |
@@ -78,4 +83,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LabTrackPro-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: LabTrack-Pro.apk
+          compression-level: 0
+
+      - name: Publish Direct APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: latest-apk
+          name: LabTrack Pro Debug APK
+          files: LabTrack-Pro.apk
+          make_latest: true
