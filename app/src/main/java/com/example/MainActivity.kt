@@ -22,15 +22,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Biotech
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.ListAlt
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -291,8 +291,8 @@ fun LabTrackApp(
         NavDestinationItem(
             route = Routes.TRACKING,
             label = "Samples",
-            selectedIcon = Icons.Filled.ListAlt,
-            unselectedIcon = Icons.Outlined.ListAlt
+            selectedIcon = Icons.AutoMirrored.Filled.ListAlt,
+            unselectedIcon = Icons.AutoMirrored.Outlined.ListAlt
         ),
         NavDestinationItem(
             route = Routes.NEW_ENTRY,

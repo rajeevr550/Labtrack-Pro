@@ -11,7 +11,7 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 object FormatUtils {
-    private val inrLocale = Locale("en", "IN")
+    private val inrLocale = Locale.forLanguageTag("en-IN")
 
     fun formatInr(amount: Double): String {
         val formatter = NumberFormat.getNumberInstance(inrLocale).apply {
