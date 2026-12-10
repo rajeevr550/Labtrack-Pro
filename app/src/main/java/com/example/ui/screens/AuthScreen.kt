@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,6 +84,30 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+@Suppress("DEPRECATION")
+private fun getAppSha1Fingerprint(context: Context): String {
+    return try {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            info.signingInfo?.apkContentsSigners
+        } else {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            )
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return "Unavailable"
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        "Unavailable"
+    }
+}
+
 @Suppress("DiscouragedApi")
 private fun getDefaultWebClientId(context: Context): String? {
     val resId = context.resources.getIdentifier(
@@ -143,7 +170,7 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     val clientId = getDefaultWebClientId(context) ?: run {
         onAuthError("Google Sign-In configuration missing: google-services.json was not included in this build.")
@@ -168,13 +195,16 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message
+            onAuthCancelled(detail)
         } catch (e: NoCredentialException) {
             Log.e("Auth", "No Google credential available", e)
-            onAuthError("No Google account found on this device or Google Play Services rejected the sign-in request (${e.errorMessage ?: e.localizedMessage ?: "NoCredential"}). Check Google account & google-services.json SHA-1.")
+            val sha1 = getAppSha1Fingerprint(context)
+            onAuthError("No Google credential (${e.errorMessage ?: e.localizedMessage ?: "NoCredential"}). APK SHA-1: $sha1")
         } catch (e: GetCredentialException) {
             Log.e("Auth", "Credential Manager error: ${e.type} - ${e.errorMessage}", e)
-            onAuthError("Google Sign-In error (${e.type.substringAfterLast('.')}): ${e.errorMessage ?: e.localizedMessage ?: "Unknown error"}")
+            val sha1 = getAppSha1Fingerprint(context)
+            onAuthError("Google Sign-In error (${e.type.substringAfterLast('.')}): ${e.errorMessage ?: e.localizedMessage ?: "Unknown"}. APK SHA-1: $sha1")
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed")
@@ -357,8 +387,10 @@ fun AuthScreen(
                                     errorMessage = msg
                                 },
                                 scope = scope,
-                                onAuthCancelled = {
+                                onAuthCancelled = { detail ->
                                     isLoading = false
+                                    val sha1 = getAppSha1Fingerprint(context)
+                                    errorMessage = "Google Sign-In did not complete (${detail ?: "Cancelled / Play Services rejected"}). APK SHA-1: $sha1"
                                 }
                             )
                         },

@@ -38,11 +38,13 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore || rm -f debug.keystore
           fi
           if [ ! -s debug.keystore ]; then
+            echo "::warning::debug.keystore.base64 missing; generating fallback keystore (SHA-1 will differ from google-services.json)"
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Prepare Google Services config
         env:
