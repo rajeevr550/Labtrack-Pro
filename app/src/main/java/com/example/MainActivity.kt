@@ -363,8 +363,9 @@ fun LabTrackApp(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 720.dp
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 720.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -573,12 +574,13 @@ fun LabTrackApp(
         }
     }
 
-    selectedReceiptSample?.let { sample ->
-        ReceiptPreviewDialog(
-            sample = sample,
-            center = centerSettings,
-            onDismiss = viewModel::closeReceipt,
-            onError = viewModel::emitMessage
-        )
+        selectedReceiptSample?.let { sample ->
+            ReceiptPreviewDialog(
+                sample = sample,
+                center = centerSettings,
+                onDismiss = viewModel::closeReceipt,
+                onError = viewModel::emitMessage
+            )
+        }
     }
 }
