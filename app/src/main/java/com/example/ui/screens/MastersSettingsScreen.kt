@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Business
@@ -122,6 +123,7 @@ fun MastersSettingsScreen(
     onSaveDoctor: (DoctorItem) -> Unit,
     onDeleteDoctor: (DoctorItem) -> Unit,
     onSettleDoctorCommission: (DoctorItem) -> Unit,
+    onOpenDoctorStatement: (DoctorItem) -> Unit,
     onSaveLab: (PartnerLabItem) -> Unit,
     onDeleteLab: (PartnerLabItem) -> Unit,
     onSaveCenterSettings: (CenterSettings) -> Unit,
@@ -194,7 +196,8 @@ fun MastersSettingsScreen(
                     onAddClick = { showAddDoctorDialog = true },
                     onEditClick = { editingDoctor = it },
                     onDeleteClick = onDeleteDoctor,
-                    onSettleCommission = onSettleDoctorCommission
+                    onSettleCommission = onSettleDoctorCommission,
+                    onOpenStatement = onOpenDoctorStatement
                 )
                 2 -> LabsMasterTab(
                     summaries = labSummaries,
@@ -389,7 +392,8 @@ private fun DoctorsMasterTab(
     onAddClick: () -> Unit,
     onEditClick: (DoctorItem) -> Unit,
     onDeleteClick: (DoctorItem) -> Unit,
-    onSettleCommission: (DoctorItem) -> Unit
+    onSettleCommission: (DoctorItem) -> Unit,
+    onOpenStatement: (DoctorItem) -> Unit
 ) {
     var settleTarget by remember { mutableStateOf<DoctorReferralSummary?>(null) }
 
@@ -553,20 +557,41 @@ private fun DoctorsMasterTab(
                         }
                     }
 
-                    if (summary.commissionPending > 0.0) {
+                    if (summary.referralCount > 0 || !doc.selfDirect) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = { settleTarget = summary },
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
-                                modifier = Modifier.height(40.dp).testTag("settle_comm_${doc.id}")
+                            OutlinedButton(
+                                onClick = { onOpenStatement(doc) },
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("doctor_statement_${doc.id}")
                             ) {
-                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Settle Payout (${FormatUtils.formatInr(summary.commissionPending)})")
+                                Text("Statement")
+                            }
+                            if (summary.commissionPending > 0.0) {
+                                Button(
+                                    onClick = { settleTarget = summary },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .testTag("settle_comm_${doc.id}")
+                                ) {
+                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Settle (${FormatUtils.formatInr(summary.commissionPending)})")
+                                }
                             }
                         }
                     }

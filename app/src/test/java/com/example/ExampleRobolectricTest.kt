@@ -107,4 +107,85 @@ class ExampleRobolectricTest {
         assertTrue(url.contains("Suresh"))
         assertTrue(url.contains("LFT"))
     }
+
+    @Test
+    fun `doctor commission statement formats paid pending summary and whatsapp url`() {
+        val doctor = DoctorItem(
+            id = "doc_1",
+            name = "Dr. Rajesh Sharma",
+            clinicName = "City Care",
+            phone = "9876500001",
+            commissionType = CommissionType.PERCENTAGE,
+            commissionValue = 20.0
+        )
+        val center = CenterSettings(centerName = "Apex Diagnostics")
+        val paidSample = SampleRecord(
+            sampleId = "SMP-2026-010",
+            patientName = "Amit Kumar",
+            netPayable = 1000.0,
+            doctorCommission = 200.0,
+            commissionStatus = CommissionStatus.PAID,
+            selectedTests = listOf(OrderedTest("t1", "CBC", 300.0, 120.0))
+        )
+        val unpaidSample = SampleRecord(
+            sampleId = "SMP-2026-011",
+            patientName = "Neha Devi",
+            netPayable = 500.0,
+            doctorCommission = 100.0,
+            commissionStatus = CommissionStatus.UNPAID,
+            selectedTests = listOf(OrderedTest("t2", "KFT", 500.0, 200.0))
+        )
+
+        val text = FormatUtils.buildDoctorStatementText(
+            doctor = doctor,
+            center = center,
+            samples = listOf(paidSample, unpaidSample),
+            periodLabel = "December 2026",
+            statusFilterLabel = "All Cases"
+        )
+        assertTrue(text.contains("Dr. Rajesh Sharma"))
+        assertTrue(text.contains("Total Cases: 2"))
+        assertTrue(text.contains("Pending Payable: ₹100"))
+        assertTrue(text.contains("SMP-2026-011"))
+
+        val html = FormatUtils.buildDoctorStatementHtml(
+            doctor = doctor,
+            center = center,
+            samples = listOf(paidSample, unpaidSample),
+            periodLabel = "December 2026",
+            statusFilterLabel = "All Cases"
+        )
+        assertTrue(html.contains("DOCTOR REFERRAL &amp; COMMISSION STATEMENT"))
+        assertTrue(html.contains("Amit Kumar"))
+        assertTrue(html.contains("Neha Devi"))
+
+        val waUrl = FormatUtils.buildDoctorStatementWhatsAppUrl(
+            doctor = doctor,
+            center = center,
+            samples = listOf(paidSample, unpaidSample),
+            periodLabel = "December 2026",
+            statusFilterLabel = "All Cases"
+        )
+        assertTrue(waUrl.startsWith("https://wa.me/919876500001?text="))
+    }
+
+    @Test
+    fun `isLastMonth identifies previous calendar month accurately`() {
+        val dec = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 12, 10, 0, 0)
+        }.timeInMillis
+        val nov = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 25, 10, 0, 0)
+        }.timeInMillis
+        val janPrev = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.JANUARY, 5, 10, 0, 0)
+        }.timeInMillis
+        val decPrevYear = java.util.Calendar.getInstance().apply {
+            set(2025, java.util.Calendar.DECEMBER, 20, 10, 0, 0)
+        }.timeInMillis
+
+        assertTrue(FormatUtils.isLastMonth(nov, dec))
+        assertTrue(!FormatUtils.isLastMonth(dec, dec))
+        assertTrue(FormatUtils.isLastMonth(decPrevYear, janPrev))
+    }
 }

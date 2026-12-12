@@ -64,6 +64,9 @@ class LabViewModel(
     private val _selectedSampleForReceipt = MutableStateFlow<SampleRecord?>(null)
     val selectedSampleForReceipt: StateFlow<SampleRecord?> = _selectedSampleForReceipt.asStateFlow()
 
+    private val _selectedDoctorForStatement = MutableStateFlow<DoctorItem?>(null)
+    val selectedDoctorForStatement: StateFlow<DoctorItem?> = _selectedDoctorForStatement.asStateFlow()
+
     private val _editingSample = MutableStateFlow<SampleRecord?>(null)
     val editingSample: StateFlow<SampleRecord?> = _editingSample.asStateFlow()
 
@@ -298,6 +301,14 @@ class LabViewModel(
         _selectedSampleForReceipt.value = null
     }
 
+    fun openDoctorStatement(doctor: DoctorItem) {
+        _selectedDoctorForStatement.value = doctor
+    }
+
+    fun closeDoctorStatement() {
+        _selectedDoctorForStatement.value = null
+    }
+
     fun startNewSample() {
         _editingSample.value = null
     }
@@ -422,11 +433,14 @@ class LabViewModel(
         }
     }
 
-    fun settleDoctorCommission(doctor: DoctorItem) {
+    fun settleDoctorCommission(
+        doctor: DoctorItem,
+        targetSamples: List<SampleRecord>? = null
+    ) {
         val centerId = _activeCenterId.value
         if (centerId.isBlank()) return
         viewModelScope.launch {
-            val doctorSamples = samples.value.filter {
+            val doctorSamples = targetSamples ?: samples.value.filter {
                 it.doctorId == doctor.id || it.doctorName == doctor.name
             }
             repository.settleDoctorCommissions(centerId, doctorSamples).fold(

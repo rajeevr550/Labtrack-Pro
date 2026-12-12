@@ -91,6 +91,19 @@ enum class TrackingFilter(val label: String) {
     PAYMENT_DUE("Payment Due")
 }
 
+enum class StatementPeriodFilter(val label: String) {
+    THIS_MONTH("This Month"),
+    LAST_MONTH("Last Month"),
+    TODAY("Today"),
+    ALL_TIME("All Time")
+}
+
+enum class StatementCommissionFilter(val label: String) {
+    ALL("All Cases"),
+    UNPAID("Pending"),
+    PAID("Paid")
+}
+
 @Keep
 @IgnoreExtraProperties
 data class OrderedTest(

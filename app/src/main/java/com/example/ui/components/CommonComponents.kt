@@ -678,3 +678,98 @@ fun shareReceiptText(context: Context, sample: SampleRecord, center: CenterSetti
     }
     context.startActivity(Intent.createChooser(intent, "Share Diagnostic Slip"))
 }
+
+fun openDoctorWhatsAppStatement(
+    context: Context,
+    doctor: DoctorItem,
+    center: CenterSettings,
+    samples: List<SampleRecord>,
+    periodLabel: String,
+    statusFilterLabel: String,
+    onError: (String) -> Unit
+) {
+    val digits = doctor.phone.filter { it.isDigit() }
+    if (digits.length < 10) {
+        onError("Valid 10-digit mobile number required on doctor profile for direct WhatsApp.")
+        return
+    }
+    val url = FormatUtils.buildDoctorStatementWhatsAppUrl(
+        doctor = doctor,
+        center = center,
+        samples = samples,
+        periodLabel = periodLabel,
+        statusFilterLabel = statusFilterLabel
+    )
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        onError("No browser or WhatsApp app found to open statement link.")
+    }
+}
+
+fun printDoctorStatementWithAndroidPrint(
+    context: Context,
+    doctor: DoctorItem,
+    center: CenterSettings,
+    samples: List<SampleRecord>,
+    periodLabel: String,
+    statusFilterLabel: String,
+    onError: (String) -> Unit
+) {
+    try {
+        val webView = WebView(context)
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                if (printManager == null) {
+                    onError("Print service unavailable on this device.")
+                    return
+                }
+                val safeName = doctor.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Doctor" }
+                val jobName = "LabTrack_Commission_${safeName}"
+                val printAdapter = webView.createPrintDocumentAdapter(jobName)
+                printManager.print(
+                    jobName,
+                    printAdapter,
+                    PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .build()
+                )
+            }
+        }
+        val html = FormatUtils.buildDoctorStatementHtml(
+            doctor = doctor,
+            center = center,
+            samples = samples,
+            periodLabel = periodLabel,
+            statusFilterLabel = statusFilterLabel
+        )
+        webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+    } catch (e: Exception) {
+        onError("Unable to open statement PDF preview: ${e.message}")
+    }
+}
+
+fun shareDoctorStatementText(
+    context: Context,
+    doctor: DoctorItem,
+    center: CenterSettings,
+    samples: List<SampleRecord>,
+    periodLabel: String,
+    statusFilterLabel: String
+) {
+    val text = FormatUtils.buildDoctorStatementText(
+        doctor = doctor,
+        center = center,
+        samples = samples,
+        periodLabel = periodLabel,
+        statusFilterLabel = statusFilterLabel
+    )
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "Commission Statement - ${doctor.name} ($periodLabel)")
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, "Share Commission Statement"))
+}

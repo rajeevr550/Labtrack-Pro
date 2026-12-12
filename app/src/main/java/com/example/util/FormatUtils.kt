@@ -2,6 +2,9 @@ package com.example.util
 
 import android.net.Uri
 import com.example.data.model.CenterSettings
+import com.example.data.model.CommissionStatus
+import com.example.data.model.CommissionType
+import com.example.data.model.DoctorItem
 import com.example.data.model.SampleRecord
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -54,6 +57,21 @@ object FormatUtils {
         val calB = Calendar.getInstance().apply { timeInMillis = millisB }
         return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
             calA.get(Calendar.MONTH) == calB.get(Calendar.MONTH)
+    }
+
+    fun isLastMonth(millis: Long, referenceMillis: Long = System.currentTimeMillis()): Boolean {
+        val prev = Calendar.getInstance().apply {
+            timeInMillis = referenceMillis
+            add(Calendar.MONTH, -1)
+        }
+        val target = Calendar.getInstance().apply { timeInMillis = millis }
+        return target.get(Calendar.YEAR) == prev.get(Calendar.YEAR) &&
+            target.get(Calendar.MONTH) == prev.get(Calendar.MONTH)
+    }
+
+    fun formatMonthYear(millis: Long): String {
+        val sdf = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+        return sdf.format(Date(millis))
     }
 
     fun sanitizePhoneForWhatsApp(rawMobile: String): String {
@@ -193,6 +211,220 @@ object FormatUtils {
                   Authorized Signatory<br/>
                   <em>Thank you for choosing ${escapeHtml(center.centerName)}</em>
                 </div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    fun buildDoctorStatementText(
+        doctor: DoctorItem,
+        center: CenterSettings,
+        samples: List<SampleRecord>,
+        periodLabel: String,
+        statusFilterLabel: String
+    ): String {
+        val totalBill = samples.sumOf { it.netPayable }
+        val totalComm = samples.sumOf { it.doctorCommission }
+        val paidComm = samples.filter { it.commissionStatus == CommissionStatus.PAID }
+            .sumOf { it.doctorCommission }
+        val pendingComm = samples.filter { it.commissionStatus == CommissionStatus.UNPAID }
+            .sumOf { it.doctorCommission }
+        val rateText = when {
+            doctor.selfDirect || doctor.commissionValue <= 0.0 -> "No Commission"
+            doctor.commissionType == CommissionType.PERCENTAGE -> {
+                val pct = if (doctor.commissionValue % 1.0 == 0.0) {
+                    doctor.commissionValue.toInt().toString()
+                } else {
+                    doctor.commissionValue.toString()
+                }
+                "$pct% of Net Bill"
+            }
+            else -> "${formatInr(doctor.commissionValue)} / case"
+        }
+
+        return buildString {
+            appendLine("*${center.centerName}*")
+            appendLine("${center.centerAddress} | ${center.centerPhone}")
+            appendLine("----------------------------")
+            appendLine("*DOCTOR COMMISSION STATEMENT*")
+            appendLine("Doctor: ${doctor.name}")
+            if (doctor.clinicName.isNotBlank()) appendLine("Clinic: ${doctor.clinicName}")
+            appendLine("Commission Rate: $rateText")
+            appendLine("Period: $periodLabel ($statusFilterLabel)")
+            appendLine("----------------------------")
+            appendLine("Total Cases: ${samples.size}")
+            appendLine("Total Billing: ${formatInr(totalBill)}")
+            appendLine("Total Commission: ${formatInr(totalComm)}")
+            appendLine("Paid: ${formatInr(paidComm)}")
+            appendLine("*Pending Payable: ${formatInr(pendingComm)}*")
+            if (samples.isNotEmpty()) {
+                appendLine("----------------------------")
+                samples.forEachIndexed { idx, s ->
+                    val tests = s.selectedTests.joinToString(", ") { it.name }.ifBlank { "-" }
+                    val statusTag = if (s.commissionStatus == CommissionStatus.PAID) "PAID" else "PENDING"
+                    appendLine(
+                        "${idx + 1}. ${s.sampleId} (${formatDateOnly(s.collectedAtMillis)}) | " +
+                            "${s.patientName} | $tests | Bill: ${formatInr(s.netPayable)} | " +
+                            "Comm: ${formatInr(s.doctorCommission)} [$statusTag]"
+                    )
+                }
+            }
+            appendLine("----------------------------")
+            appendLine("Generated on ${formatDateOnly(System.currentTimeMillis())}")
+        }
+    }
+
+    fun buildDoctorStatementWhatsAppUrl(
+        doctor: DoctorItem,
+        center: CenterSettings,
+        samples: List<SampleRecord>,
+        periodLabel: String,
+        statusFilterLabel: String
+    ): String {
+        val phone = sanitizePhoneForWhatsApp(doctor.phone)
+        val message = buildDoctorStatementText(doctor, center, samples, periodLabel, statusFilterLabel)
+        return "https://wa.me/$phone?text=${Uri.encode(message)}"
+    }
+
+    fun buildDoctorStatementHtml(
+        doctor: DoctorItem,
+        center: CenterSettings,
+        samples: List<SampleRecord>,
+        periodLabel: String,
+        statusFilterLabel: String
+    ): String {
+        val totalBill = samples.sumOf { it.netPayable }
+        val totalComm = samples.sumOf { it.doctorCommission }
+        val paidComm = samples.filter { it.commissionStatus == CommissionStatus.PAID }
+            .sumOf { it.doctorCommission }
+        val pendingComm = samples.filter { it.commissionStatus == CommissionStatus.UNPAID }
+            .sumOf { it.doctorCommission }
+        val rateText = when {
+            doctor.selfDirect || doctor.commissionValue <= 0.0 -> "No Commission"
+            doctor.commissionType == CommissionType.PERCENTAGE -> {
+                val pct = if (doctor.commissionValue % 1.0 == 0.0) {
+                    doctor.commissionValue.toInt().toString()
+                } else {
+                    doctor.commissionValue.toString()
+                }
+                "$pct%"
+            }
+            else -> "${formatInr(doctor.commissionValue)}/case"
+        }
+
+        val caseRows = if (samples.isEmpty()) {
+            """
+            <tr>
+                <td colspan="7" style="text-align:center; padding: 16px; color:#64748b;">
+                    No referral cases found for the selected filter.
+                </td>
+            </tr>
+            """.trimIndent()
+        } else {
+            samples.mapIndexed { idx, s ->
+                val tests = s.selectedTests.joinToString(", ") { it.name }.ifBlank { "-" }
+                val badge = if (s.commissionStatus == CommissionStatus.PAID) {
+                    "<span style=\"color:#0f9d58;font-weight:bold;\">PAID</span>"
+                } else {
+                    "<span style=\"color:#d97706;font-weight:bold;\">PENDING</span>"
+                }
+                """
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td>${escapeHtml(formatDateOnly(s.collectedAtMillis))}<br/><span class="mono" style="font-size:10px;color:#475569;">${escapeHtml(s.sampleId)}</span></td>
+                    <td>${escapeHtml(s.patientName)} (${s.age}y/${escapeHtml(s.gender.label)})</td>
+                    <td>${escapeHtml(tests)}</td>
+                    <td class="num">${escapeHtml(formatInr(s.netPayable))}</td>
+                    <td class="num">${escapeHtml(formatInr(s.doctorCommission))}</td>
+                    <td style="text-align:center;">$badge</td>
+                </tr>
+                """.trimIndent()
+            }.joinToString("")
+        }
+
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8"/>
+              <style>
+                @page { size: A4 portrait; margin: 12mm; }
+                body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 10px; font-size: 12px; }
+                .header { text-align: center; border-bottom: 2px solid #0b646a; padding-bottom: 8px; margin-bottom: 12px; }
+                .header h1 { margin: 0; font-size: 19px; color: #0b646a; }
+                .header p { margin: 2px 0; color: #475569; font-size: 11px; }
+                .badge { display: inline-block; background: #e6f7f6; color: #0b646a; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11px; margin-top: 6px; }
+                .meta { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+                .meta td { padding: 3px 4px; vertical-align: top; }
+                .kpi-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+                .kpi-table td { border: 1px solid #cbd5e1; padding: 8px 10px; width: 25%; background: #f8fafc; }
+                .kpi-label { font-size: 10px; color: #64748b; text-transform: uppercase; }
+                .kpi-val { font-size: 14px; font-weight: bold; font-family: monospace; margin-top: 2px; }
+                table.cases { width: 100%; border-collapse: collapse; font-size: 11px; }
+                table.cases th { background: #0b646a; color: #ffffff; text-align: left; padding: 6px 5px; }
+                table.cases td { border-bottom: 1px solid #e2e8f0; padding: 6px 5px; vertical-align: top; }
+                table.cases tfoot td { border-top: 2px solid #0f172a; font-weight: bold; background: #f8fafc; padding: 7px 5px; }
+                .num { text-align: right; font-family: monospace; white-space: nowrap; }
+                .mono { font-family: monospace; }
+                .footer { margin-top: 18px; border-top: 1px dashed #94a3b8; padding-top: 10px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; }
+              </style>
+            </head>
+            <body>
+              <div class="header">
+                <h1>${escapeHtml(center.centerName)}</h1>
+                <p>${escapeHtml(center.centerAddress)} | Ph: ${escapeHtml(center.centerPhone)}</p>
+                <div class="badge">DOCTOR REFERRAL &amp; COMMISSION STATEMENT</div>
+              </div>
+
+              <table class="meta">
+                <tr>
+                  <td><strong>Doctor:</strong> ${escapeHtml(doctor.name)}</td>
+                  <td style="text-align:right;"><strong>Period:</strong> ${escapeHtml(periodLabel)} (${escapeHtml(statusFilterLabel)})</td>
+                </tr>
+                <tr>
+                  <td><strong>Clinic:</strong> ${escapeHtml(doctor.clinicName)}${if (doctor.phone.isNotBlank()) " | Ph: ${escapeHtml(doctor.phone)}" else ""}</td>
+                  <td style="text-align:right;"><strong>Commission Rate:</strong> ${escapeHtml(rateText)}</td>
+                </tr>
+              </table>
+
+              <table class="kpi-table">
+                <tr>
+                  <td><div class="kpi-label">Referred Cases</div><div class="kpi-val">${samples.size}</div></td>
+                  <td><div class="kpi-label">Net Patient Billing</div><div class="kpi-val">${escapeHtml(formatInr(totalBill))}</div></td>
+                  <td><div class="kpi-label">Commission Paid</div><div class="kpi-val" style="color:#0f9d58;">${escapeHtml(formatInr(paidComm))}</div></td>
+                  <td><div class="kpi-label">Pending Payable</div><div class="kpi-val" style="color:${if (pendingComm > 0) "#d97706" else "#0f9d58"};">${escapeHtml(formatInr(pendingComm))}</div></td>
+                </tr>
+              </table>
+
+              <table class="cases">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Date / Sample</th>
+                    <th>Patient</th>
+                    <th>Investigations</th>
+                    <th class="num">Net Bill</th>
+                    <th class="num">Comm.</th>
+                    <th style="text-align:center;">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  $caseRows
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">TOTAL (${samples.size} Case${if (samples.size == 1) "" else "s"})</td>
+                    <td class="num">${escapeHtml(formatInr(totalBill))}</td>
+                    <td class="num">${escapeHtml(formatInr(totalComm))}</td>
+                    <td style="text-align:center;">Due: ${escapeHtml(formatInr(pendingComm))}</td>
+                  </tr>
+                </tfoot>
+              </table>
+
+              <div class="footer">
+                <div>Generated: ${escapeHtml(formatDateTime(System.currentTimeMillis()))}</div>
+                <div style="text-align:right;">Authorized Signatory<br/><em>${escapeHtml(center.centerName)}</em></div>
               </div>
             </body>
             </html>

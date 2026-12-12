@@ -81,6 +81,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.repository.FirestoreLabRepository
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DoctorStatementScreen
 import com.example.ui.screens.MastersSettingsScreen
 import com.example.ui.screens.NewSampleScreen
 import com.example.ui.screens.ReceiptPreviewDialog
@@ -307,6 +308,7 @@ fun LabTrackApp(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val selectedReceiptSample by viewModel.selectedSampleForReceipt.collectAsStateWithLifecycle()
+    val selectedDoctorForStatement by viewModel.selectedDoctorForStatement.collectAsStateWithLifecycle()
     val editingSample by viewModel.editingSample.collectAsStateWithLifecycle()
     val suggestedSampleId by viewModel.suggestedSampleId.collectAsStateWithLifecycle()
     val streamError by viewModel.streamError.collectAsStateWithLifecycle()
@@ -556,7 +558,8 @@ fun LabTrackApp(
                             onDeleteTest = viewModel::deleteTest,
                             onSaveDoctor = { doc -> viewModel.saveDoctor(doc) },
                             onDeleteDoctor = viewModel::deleteDoctor,
-                            onSettleDoctorCommission = viewModel::settleDoctorCommission,
+                            onSettleDoctorCommission = { doc -> viewModel.settleDoctorCommission(doc) },
+                            onOpenDoctorStatement = viewModel::openDoctorStatement,
                             onSaveLab = { lab -> viewModel.savePartnerLab(lab) },
                             onDeleteLab = viewModel::deletePartnerLab,
                             onSaveCenterSettings = viewModel::saveCenterSettings,
@@ -579,6 +582,24 @@ fun LabTrackApp(
                 sample = sample,
                 center = centerSettings,
                 onDismiss = viewModel::closeReceipt,
+                onError = viewModel::emitMessage
+            )
+        }
+
+        selectedDoctorForStatement?.let { doc ->
+            val currentDoc = doctors.firstOrNull { it.id == doc.id } ?: doc
+            val doctorSamples = samples.filter {
+                it.doctorId == currentDoc.id || it.doctorName == currentDoc.name
+            }
+            DoctorStatementScreen(
+                doctor = currentDoc,
+                center = centerSettings,
+                doctorSamples = doctorSamples,
+                onToggleCaseCommission = viewModel::toggleSampleCommissionPaid,
+                onSettlePendingCases = { pendingCases ->
+                    viewModel.settleDoctorCommission(currentDoc, pendingCases)
+                },
+                onDismiss = viewModel::closeDoctorStatement,
                 onError = viewModel::emitMessage
             )
         }
