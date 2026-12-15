@@ -183,7 +183,7 @@ object FormatUtils {
                 </tr>
                 <tr>
                   <td><strong>Patient:</strong> ${escapeHtml(sample.patientName)} (${sample.age}y / ${escapeHtml(sample.gender.label)})</td>
-                  <td style="text-align:right;"><strong>Mobile:</strong> ${escapeHtml(sample.mobile)}</td>
+                  <td style="text-align:right;"><strong>Mobile:</strong> ${escapeHtml(sample.mobile.ifBlank { "-" })}</td>
                 </tr>
                 <tr>
                   <td><strong>Referred By:</strong> ${escapeHtml(sample.doctorName)}</td>

@@ -318,7 +318,9 @@ fun ReceiptPreviewDialog(
                             "Patient",
                             "${sample.patientName} (${sample.age}y / ${sample.gender.label})"
                         )
-                        ReceiptMetaRow("Mobile", sample.mobile)
+                        if (sample.mobile.isNotBlank()) {
+                            ReceiptMetaRow("Mobile", sample.mobile)
+                        }
                         if (sample.address.isNotBlank()) {
                             ReceiptMetaRow("Address", sample.address)
                         }

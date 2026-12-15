@@ -892,7 +892,7 @@ fun shareReceiptText(
         appendLine("Sample ID: ${sample.sampleId}")
         appendLine("Date: ${FormatUtils.formatDateTime(sample.collectedAtMillis)}")
         appendLine("Patient: ${sample.patientName} (${sample.age}y / ${sample.gender.label})")
-        appendLine("Mobile: ${sample.mobile}")
+        if (sample.mobile.isNotBlank()) appendLine("Mobile: ${sample.mobile}")
         appendLine("Referred By: ${sample.doctorName}")
         appendLine("Lab: ${sample.partnerLabName}")
         appendLine("----------------------------")
