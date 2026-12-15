@@ -1,9 +1,11 @@
 import {
   watchAuth,
   signInWithGoogle,
+  resolveRedirectSignIn,
   signOutUser,
   bootstrapUserAndCenter,
   joinCenterByCode,
+  switchBackToOwnCenter,
   subscribeWorkspace,
   saveSampleRecord,
   deleteSampleRecord,
@@ -145,15 +147,37 @@ function renderAll() {
 
 function renderHeaderAndSync() {
   const c = state.center || {};
+  const code = c.joinCode || "------";
   document.getElementById("sidebar-center-name").textContent = c.centerName || "Diagnostic Center";
-  document.getElementById("sync-code-pill").textContent = `☁️ ${c.joinCode || "------"}`;
-  document.getElementById("settings-sync-code").textContent = c.joinCode || "------";
-  document.getElementById("sidebar-user-email").textContent = state.user?.email || "";
+  document.getElementById("sync-code-pill").textContent = `☁️ ${code}`;
+  document.getElementById("topbar-sync-btn").textContent = `☁️ ${code}`;
+  document.getElementById("settings-sync-code").textContent = code;
+  const email = state.user?.email || "";
+  document.getElementById("sidebar-user-email").textContent = email;
+  document.getElementById("settings-user-email").textContent = email || "Signed in";
+  document.getElementById("joined-center-bar").classList.toggle("hidden", !state.user || state.centerId === state.user.uid);
   if (document.activeElement?.closest("#center-settings-form") == null) {
     document.getElementById("s-center-name").value = c.centerName || "";
     document.getElementById("s-center-phone").value = c.centerPhone || "";
     document.getElementById("s-center-address").value = c.centerAddress || "";
   }
+}
+
+function renderEmptySyncTip(itemLabel) {
+  const email = esc(state.user?.email || "this account");
+  const code = esc(state.center?.joinCode || "------");
+  return `
+    <div class="sync-tip-card">
+      <strong>No ${esc(itemLabel)} found in this workspace (${code})</strong>
+      <p class="muted">
+        Signed in as <strong>${email}</strong>. If your data is in your Android app, either
+        <strong>Switch Google Account</strong> to the same Gmail used on Android, or enter your Android app's
+        6-character <strong>Sync Code</strong> to join that center.
+      </p>
+      <div class="row-gap wrap">
+        <button type="button" class="btn btn-primary btn-sm" data-open-sync>☁️ Open Sync / Switch Account</button>
+      </div>
+    </div>`;
 }
 
 function renderOverview() {
@@ -192,7 +216,10 @@ function renderOverview() {
   const recentEl = document.getElementById("recent-samples-list");
   const recent = state.samples.slice(0, 6);
   if (!recent.length) {
-    recentEl.innerHTML = `<p class="muted">No sample records yet. Click "+ New Sample" to register your first patient.</p>`;
+    recentEl.innerHTML = renderEmptySyncTip("samples");
+    recentEl.querySelectorAll("[data-open-sync]").forEach((b) => {
+      b.onclick = () => { switchTab("masters"); switchSubtab("sync"); };
+    });
     return;
   }
   recentEl.innerHTML = recent.map((s) => `
@@ -528,7 +555,11 @@ function renderMasters() {
         <button class="btn btn-outline btn-sm" data-edit-test="${esc(t.id)}">Edit</button>
         <button class="btn btn-ghost btn-sm text-danger" data-del-test="${esc(t.id)}">🗑</button>
       </div>
-    </div>`).join("") || '<p class="muted">No tests found.</p>';
+    </div>`).join("") || (tq ? '<p class="muted">No matching tests found.</p>' : renderEmptySyncTip("tests"));
+
+  testsEl.querySelectorAll("[data-open-sync]").forEach((b) => {
+    b.onclick = () => { switchTab("masters"); switchSubtab("sync"); };
+  });
 
   testsEl.querySelectorAll("[data-edit-test]").forEach((b) => {
     b.onclick = () => {
@@ -740,6 +771,9 @@ function wireEvents() {
     }
   };
   document.getElementById("btn-signout-sidebar").onclick = () => signOutUser();
+  document.getElementById("btn-signout-settings").onclick = () => signOutUser();
+  document.getElementById("topbar-sync-btn").onclick = () => { switchTab("masters"); switchSubtab("sync"); };
+  document.getElementById("sync-code-pill").onclick = () => { switchTab("masters"); switchSubtab("sync"); };
 
   document.querySelectorAll(".nav-item, .mobile-nav-item").forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
@@ -904,8 +938,17 @@ function wireEvents() {
     try {
       const targetId = await joinCenterByCode(state.user, code);
       document.getElementById("input-join-code").value = "";
-      showToast("Joined center workspace!");
+      showToast("Joined center workspace! Loading all synced records…");
       await attachCenter(state.user, targetId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+  document.getElementById("btn-switch-own-center").onclick = async () => {
+    try {
+      const ownId = await switchBackToOwnCenter(state.user);
+      showToast("Switched back to your own center.");
+      await attachCenter(state.user, ownId);
     } catch (err) {
       showToast(err.message);
     }
@@ -930,6 +973,7 @@ function wireEvents() {
 }
 
 wireEvents();
+resolveRedirectSignIn();
 
 watchAuth(async (user) => {
   if (!user) {

@@ -267,9 +267,14 @@ test("Doctors with commission, tests, labs, and samples CRUD + query alignment +
       .get()
   );
 
-  // Unfiltered query without array-contains fails!
-  await assertFails(
+  // Bob (center member) listing center subcollection directly -> succeeds immediately after joining!
+  await assertSucceeds(
     bobDb.collection("centers").doc(centerId).collection("samples").get()
+  );
+
+  // Outsider Charlie listing center subcollection -> fails!
+  await assertFails(
+    charlieDb.collection("centers").doc(centerId).collection("samples").get()
   );
 
   // Bob toggles report delivery & settles doctor commission

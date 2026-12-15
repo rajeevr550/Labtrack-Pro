@@ -208,6 +208,14 @@ html, body { margin: 0; padding: 0; font-family: 'Inter', system-ui, -apple-syst
   background: var(--teal-soft); border-radius: 12px; padding: 14px 16px; margin-top: 10px;
 }
 .sync-code-large { font-size: 1.5rem; font-weight: 800; letter-spacing: 3px; color: var(--teal-dark); }
+.account-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--surface-alt); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+}
+.sync-tip-card {
+  background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 8px;
+}
 
 /* Modal */
 .modal-backdrop {

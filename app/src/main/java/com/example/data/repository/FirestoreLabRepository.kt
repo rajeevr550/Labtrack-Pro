@@ -176,7 +176,6 @@ class FirestoreLabRepository(
         val path = "centers/$centerId/tests"
         emitAll(
             db.collection("centers").document(centerId).collection("tests")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { it.toTestCatalogItem() }
@@ -192,7 +191,6 @@ class FirestoreLabRepository(
         val path = "centers/$centerId/doctors"
         emitAll(
             db.collection("centers").document(centerId).collection("doctors")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { it.toDoctorItem() }
@@ -208,7 +206,6 @@ class FirestoreLabRepository(
         val path = "centers/$centerId/partner_labs"
         emitAll(
             db.collection("centers").document(centerId).collection("partner_labs")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { it.toPartnerLabItem() }
@@ -224,7 +221,6 @@ class FirestoreLabRepository(
         val path = "centers/$centerId/samples"
         emitAll(
             db.collection("centers").document(centerId).collection("samples")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { it.toSampleRecord() }
@@ -240,7 +236,6 @@ class FirestoreLabRepository(
         val path = "centers/$centerId/doctor_payments"
         emitAll(
             db.collection("centers").document(centerId).collection("doctor_payments")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { it.toDoctorPaymentRecord() }

@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
@@ -18,8 +20,6 @@ import {
   deleteDoc,
   deleteField,
   writeBatch,
-  query,
-  where,
   onSnapshot,
   serverTimestamp,
   arrayUnion
@@ -44,8 +44,19 @@ export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
-export function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export async function signInWithGoogle() {
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    if (err?.code === "auth/popup-blocked") {
+      return signInWithRedirect(auth, googleProvider);
+    }
+    throw err;
+  }
+}
+
+export function resolveRedirectSignIn() {
+  return getRedirectResult(auth).catch(() => null);
 }
 
 export function signOutUser() {
@@ -156,6 +167,39 @@ export async function joinCenterByCode(user, rawCode) {
   return targetCenterId;
 }
 
+export async function switchBackToOwnCenter(user) {
+  const uid = user.uid;
+  const ownRef = doc(db, "centers", uid);
+  const snap = await getDoc(ownRef);
+  if (!snap.exists()) {
+    const joinCode = generateInviteCode();
+    const batch = writeBatch(db);
+    batch.set(ownRef, {
+      ownerId: uid,
+      memberUids: [uid],
+      joinCode,
+      centerName: "LabTrack Diagnostic Center",
+      centerAddress: "Main Road, Medical Chowk",
+      centerPhone: "+91 98765 43210",
+      defaultDeliveryWindow: "Same Day 6:00 PM",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    batch.set(doc(db, "center_invites", joinCode), {
+      joinCode,
+      centerId: uid,
+      ownerId: uid,
+      createdAt: serverTimestamp()
+    });
+    await batch.commit();
+  }
+  await updateDoc(doc(db, "users", uid), {
+    activeCenterId: uid,
+    updatedAt: serverTimestamp()
+  });
+  return uid;
+}
+
 export function subscribeWorkspace(uid, centerId, handlers) {
   const unsubs = [];
 
@@ -172,19 +216,16 @@ export function subscribeWorkspace(uid, centerId, handlers) {
         const data = { id: snap.id, ...snap.data() };
         handlers.onCenter(data);
         if (Array.isArray(data.memberUids) && data.memberUids.length > 1) {
-          syncMembersToSubcollections(centerId, uid, data.memberUids).catch(() => {});
+          syncMembersToSubcollections(centerId, data.memberUids).catch(() => {});
         }
       }
     }, handlers.onError)
   );
 
   const watchSub = (sub, onData, sortFn) => {
-    const q = query(
-      collection(db, "centers", centerId, sub),
-      where("memberUids", "array-contains", uid)
-    );
+    const colRef = collection(db, "centers", centerId, sub);
     unsubs.push(
-      onSnapshot(q, (snap) => {
+      onSnapshot(colRef, (snap) => {
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         if (sortFn) list.sort(sortFn);
         onData(list);
@@ -207,22 +248,25 @@ export function subscribeWorkspace(uid, centerId, handlers) {
   return () => unsubs.forEach((u) => { try { u(); } catch (_) {} });
 }
 
-async function syncMembersToSubcollections(centerId, uid, memberUids) {
+async function syncMembersToSubcollections(centerId, memberUids) {
   const subs = ["tests", "doctors", "doctor_payments", "partner_labs", "samples"];
   for (const sub of subs) {
-    const snap = await getDocs(
-      query(collection(db, "centers", centerId, sub), where("memberUids", "array-contains", uid))
-    );
-    const batch = writeBatch(db);
+    const snap = await getDocs(collection(db, "centers", centerId, sub));
+    let batch = writeBatch(db);
     let count = 0;
-    snap.docs.forEach((d) => {
+    for (const d of snap.docs) {
       const existing = Array.isArray(d.data().memberUids) ? d.data().memberUids : [];
       const needsSync = existing.length !== memberUids.length || !memberUids.every((m) => existing.includes(m));
       if (needsSync) {
         batch.update(d.ref, { memberUids, updatedAt: serverTimestamp() });
         count++;
+        if (count >= 400) {
+          await batch.commit();
+          batch = writeBatch(db);
+          count = 0;
+        }
       }
-    });
+    }
     if (count > 0) await batch.commit();
   }
 }

@@ -22,6 +22,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isCenterMember(centerId) {
+      return isSignedIn() &&
+             isValidId(centerId) &&
+             exists(/databases/$(database)/documents/centers/$(centerId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+    }
+
     function isValidInviteCode(code) {
       return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
     }
@@ -223,8 +230,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(centerId) && existing().ownerId == request.auth.uid;
 
       match /tests/{testId} {
-        allow get: if isSignedIn() && isValidId(centerId) && isValidId(testId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(testId) &&
+                      (request.auth.uid in existing().memberUids || isCenterMember(centerId));
+        allow list: if isSignedIn() &&
+                       (isCenterMember(centerId) || request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
                          isValidId(centerId) && isValidId(testId) &&
@@ -235,12 +244,11 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidTestCatalog(incoming()) &&
-                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+                         isCenterMember(centerId);
 
         allow update: if isSignedIn() &&
                          isValidId(centerId) && isValidId(testId) &&
-                         request.auth.uid in existing().memberUids &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
                          isValidTestCatalog(incoming()) &&
                          incoming().centerId == existing().centerId &&
                          incoming().createdAt == existing().createdAt &&
@@ -249,12 +257,15 @@ service cloud.firestore {
                            'name', 'category', 'mrpRate', 'b2bCost', 'defaultSampleType', 'memberUids', 'updatedAt'
                          ]);
 
-        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(testId) && request.auth.uid in existing().memberUids;
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(testId) &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId));
       }
 
       match /doctors/{doctorId} {
-        allow get: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) &&
+                      (request.auth.uid in existing().memberUids || isCenterMember(centerId));
+        allow list: if isSignedIn() &&
+                       (isCenterMember(centerId) || request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
                          isValidId(centerId) && isValidId(doctorId) &&
@@ -273,12 +284,11 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDoctor(incoming()) &&
-                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+                         isCenterMember(centerId);
 
         allow update: if isSignedIn() &&
                          isValidId(centerId) && isValidId(doctorId) &&
-                         request.auth.uid in existing().memberUids &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
                          isValidDoctor(incoming()) &&
                          incoming().centerId == existing().centerId &&
                          incoming().createdAt == existing().createdAt &&
@@ -288,12 +298,16 @@ service cloud.firestore {
                            'commissionType', 'commissionValue', 'memberUids', 'updatedAt'
                          ]);
 
-        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) && request.auth.uid in existing().memberUids && existing().selfDirect == false;
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
+                         existing().selfDirect == false;
       }
 
       match /doctor_payments/{paymentId} {
-        allow get: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) &&
+                      (request.auth.uid in existing().memberUids || isCenterMember(centerId));
+        allow list: if isSignedIn() &&
+                       (isCenterMember(centerId) || request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
                          isValidId(centerId) && isValidId(paymentId) &&
@@ -313,12 +327,11 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDoctorPayment(incoming()) &&
-                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+                         isCenterMember(centerId);
 
         allow update: if isSignedIn() &&
                          isValidId(centerId) && isValidId(paymentId) &&
-                         request.auth.uid in existing().memberUids &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
                          isValidDoctorPayment(incoming()) &&
                          incoming().centerId == existing().centerId &&
                          incoming().createdByUid == existing().createdByUid &&
@@ -326,12 +339,15 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) && request.auth.uid in existing().memberUids;
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId));
       }
 
       match /partner_labs/{labId} {
-        allow get: if isSignedIn() && isValidId(centerId) && isValidId(labId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(labId) &&
+                      (request.auth.uid in existing().memberUids || isCenterMember(centerId));
+        allow list: if isSignedIn() &&
+                       (isCenterMember(centerId) || request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
                          isValidId(centerId) && isValidId(labId) &&
@@ -342,12 +358,11 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidPartnerLab(incoming()) &&
-                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+                         isCenterMember(centerId);
 
         allow update: if isSignedIn() &&
                          isValidId(centerId) && isValidId(labId) &&
-                         request.auth.uid in existing().memberUids &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
                          isValidPartnerLab(incoming()) &&
                          incoming().centerId == existing().centerId &&
                          incoming().createdAt == existing().createdAt &&
@@ -356,12 +371,16 @@ service cloud.firestore {
                            'name', 'contactPerson', 'phone', 'memberUids', 'updatedAt'
                          ]);
 
-        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(labId) && request.auth.uid in existing().memberUids && existing().inHouse == false;
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(labId) &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
+                         existing().inHouse == false;
       }
 
       match /samples/{sampleDocId} {
-        allow get: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) &&
+                      (request.auth.uid in existing().memberUids || isCenterMember(centerId));
+        allow list: if isSignedIn() &&
+                       (isCenterMember(centerId) || request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
                          isValidId(centerId) && isValidId(sampleDocId) &&
@@ -388,12 +407,11 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidSampleRecord(incoming()) &&
-                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+                         isCenterMember(centerId);
 
         allow update: if isSignedIn() &&
                          isValidId(centerId) && isValidId(sampleDocId) &&
-                         request.auth.uid in existing().memberUids &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId)) &&
                          isValidSampleRecord(incoming()) &&
                          incoming().centerId == existing().centerId &&
                          incoming().createdByUid == existing().createdByUid &&
@@ -436,7 +454,8 @@ service cloud.firestore {
                            ])
                          );
 
-        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) && request.auth.uid in existing().memberUids;
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(sampleDocId) &&
+                         (request.auth.uid in existing().memberUids || isCenterMember(centerId));
       }
     }
   }
