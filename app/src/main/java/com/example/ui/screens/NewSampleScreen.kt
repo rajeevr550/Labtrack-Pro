@@ -46,7 +46,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -58,9 +57,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -151,6 +152,13 @@ fun NewSampleScreen(
     val selectedTests = remember(editingSample) {
         mutableStateListOf<OrderedTest>().apply {
             if (editingSample != null) addAll(editingSample.selectedTests)
+        }
+    }
+    val selectedAmountTexts = remember(editingSample) {
+        mutableStateMapOf<String, String>().apply {
+            editingSample?.selectedTests?.forEach { t ->
+                put(t.name, formatEditableAmount(t.mrpRate))
+            }
         }
     }
     var showTestPickerDialog by remember { mutableStateOf(false) }
@@ -546,25 +554,65 @@ fun NewSampleScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        selectedTests.forEach { test ->
-                            InputChip(
-                                selected = true,
-                                onClick = { selectedTests.remove(test) },
-                                label = {
-                                    Text("${test.name} (${FormatUtils.formatInr(test.mrpRate)})")
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Remove ${test.name}",
-                                        modifier = Modifier.size(16.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        selectedTests.forEachIndexed { index, test ->
+                            val amountText = selectedAmountTexts[test.name]
+                                ?: formatEditableAmount(test.mrpRate)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = test.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    OutlinedTextField(
+                                        value = amountText,
+                                        onValueChange = { raw ->
+                                            val filtered = filterDecimalInput(raw)
+                                            selectedAmountTexts[test.name] = filtered
+                                            val parsed = (filtered.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                            selectedTests[index] = test.copy(mrpRate = parsed)
+                                        },
+                                        prefix = { Text("₹") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier
+                                            .width(104.dp)
+                                            .testTag("selected_test_amount_${index}")
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            selectedTests.removeAt(index)
+                                            selectedAmountTexts.remove(test.name)
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Remove ${test.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -859,6 +907,10 @@ fun NewSampleScreen(
             onConfirm = { picked, autoSampleTypes ->
                 selectedTests.clear()
                 selectedTests.addAll(picked)
+                selectedAmountTexts.clear()
+                picked.forEach { t ->
+                    selectedAmountTexts[t.name] = formatEditableAmount(t.mrpRate)
+                }
                 autoSampleTypes.forEach { st ->
                     if (!selectedSampleTypes.contains(st)) {
                         selectedSampleTypes.add(st)
@@ -876,24 +928,24 @@ fun NewSampleScreen(
             onSave = { item, saveToCatalog ->
                 if (saveToCatalog) {
                     onAddCatalogTest(item) { newId ->
-                        selectedTests.add(
-                            OrderedTest(
-                                testId = newId,
-                                name = item.name,
-                                mrpRate = item.mrpRate,
-                                b2bCost = item.b2bCost
-                            )
-                        )
-                    }
-                } else {
-                    selectedTests.add(
-                        OrderedTest(
-                            testId = "",
+                        val ordered = OrderedTest(
+                            testId = newId,
                             name = item.name,
                             mrpRate = item.mrpRate,
                             b2bCost = item.b2bCost
                         )
+                        selectedTests.add(ordered)
+                        selectedAmountTexts[ordered.name] = formatEditableAmount(ordered.mrpRate)
+                    }
+                } else {
+                    val ordered = OrderedTest(
+                        testId = "",
+                        name = item.name,
+                        mrpRate = item.mrpRate,
+                        b2bCost = item.b2bCost
                     )
+                    selectedTests.add(ordered)
+                    selectedAmountTexts[ordered.name] = formatEditableAmount(ordered.mrpRate)
                 }
                 if (!selectedSampleTypes.contains(item.defaultSampleType)) {
                     selectedSampleTypes.add(item.defaultSampleType)
@@ -1025,6 +1077,24 @@ private fun SearchableDoctorDialog(
     )
 }
 
+private fun formatEditableAmount(amount: Double): String {
+    return if (amount % 1.0 == 0.0) amount.toInt().toString() else amount.toString()
+}
+
+private fun filterDecimalInput(raw: String): String {
+    val sb = StringBuilder()
+    var hasDot = false
+    for (c in raw) {
+        if (c.isDigit()) {
+            sb.append(c)
+        } else if (c == '.' && !hasDot) {
+            hasDot = true
+            sb.append(c)
+        }
+    }
+    return sb.toString()
+}
+
 @Composable
 private fun MultiTestPickerDialog(
     catalog: List<TestCatalogItem>,
@@ -1034,9 +1104,15 @@ private fun MultiTestPickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val pickedMap = remember {
-        mutableStateOf(initiallySelected.associateBy { it.name }.toMutableMap())
+        mutableStateMapOf<String, OrderedTest>().apply {
+            initiallySelected.forEach { put(it.name, it) }
+        }
     }
-    var version by remember { mutableStateOf(0) }
+    val amountTexts = remember {
+        mutableStateMapOf<String, String>().apply {
+            initiallySelected.forEach { put(it.name, formatEditableAmount(it.mrpRate)) }
+        }
+    }
 
     val filtered = remember(catalog, query) {
         val q = query.trim().lowercase()
@@ -1045,19 +1121,34 @@ private fun MultiTestPickerDialog(
         }
     }
 
+    val selectedTotal = pickedMap.values.sumOf { it.mrpRate }
+
+    fun toggleItem(item: TestCatalogItem, select: Boolean) {
+        if (select) {
+            pickedMap[item.name] = OrderedTest(
+                testId = item.id,
+                name = item.name,
+                mrpRate = item.mrpRate,
+                b2bCost = item.b2bCost
+            )
+            amountTexts[item.name] = formatEditableAmount(item.mrpRate)
+        } else {
+            pickedMap.remove(item.name)
+            amountTexts.remove(item.name)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Select Diagnostic Tests")
                 Text(
-                    text = "${pickedMap.value.size} selected",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    text = "${pickedMap.size} selected • Total ${FormatUtils.formatInr(selectedTotal)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         },
@@ -1073,70 +1164,104 @@ private fun MultiTestPickerDialog(
                 )
                 Column(
                     modifier = Modifier
-                        .height(310.dp)
+                        .height(330.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val mapSnapshot = version.let { pickedMap.value }
                     filtered.forEach { item ->
-                        val isChecked = mapSnapshot.containsKey(item.name)
+                        val selectedOrder = pickedMap[item.name]
+                        val isChecked = selectedOrder != null
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (isChecked) mapSnapshot.remove(item.name)
-                                    else mapSnapshot[item.name] = OrderedTest(
-                                        testId = item.id,
-                                        name = item.name,
-                                        mrpRate = item.mrpRate,
-                                        b2bCost = item.b2bCost
-                                    )
-                                    version++
-                                },
+                                .clickable { toggleItem(item, !isChecked) },
                             shape = RoundedCornerShape(10.dp),
                             color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            mapSnapshot[item.name] = OrderedTest(
-                                                testId = item.id,
-                                                name = item.name,
-                                                mrpRate = item.mrpRate,
-                                                b2bCost = item.b2bCost
-                                            )
-                                        } else {
-                                            mapSnapshot.remove(item.name)
-                                        }
-                                        version++
-                                    }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked -> toggleItem(item, checked) }
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${item.category} • ${item.defaultSampleType}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        text = "${item.category} • ${item.defaultSampleType}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = FormatUtils.formatInr(selectedOrder?.mrpRate ?: item.mrpRate),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Text(
-                                    text = FormatUtils.formatInr(item.mrpRate),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
+
+                                if (isChecked && selectedOrder != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Manual Amount (₹):",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (selectedOrder.mrpRate != item.mrpRate) {
+                                                TextButton(
+                                                    onClick = {
+                                                        pickedMap[item.name] = selectedOrder.copy(mrpRate = item.mrpRate)
+                                                        amountTexts[item.name] = formatEditableAmount(item.mrpRate)
+                                                    }
+                                                ) {
+                                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            OutlinedTextField(
+                                                value = amountTexts[item.name] ?: formatEditableAmount(selectedOrder.mrpRate),
+                                                onValueChange = { raw ->
+                                                    val filteredAmount = filterDecimalInput(raw)
+                                                    amountTexts[item.name] = filteredAmount
+                                                    val parsed = (filteredAmount.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                                    pickedMap[item.name] = selectedOrder.copy(mrpRate = parsed)
+                                                },
+                                                prefix = { Text("₹") },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = JetBrainsMono,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                modifier = Modifier
+                                                    .width(112.dp)
+                                                    .testTag("picker_amount_${item.name}")
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1145,14 +1270,14 @@ private fun MultiTestPickerDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val chosen = pickedMap.value.values.toList()
+                val chosen = pickedMap.values.toList()
                 val autoTypes = catalog
-                    .filter { pickedMap.value.containsKey(it.name) }
+                    .filter { pickedMap.containsKey(it.name) }
                     .map { it.defaultSampleType }
                     .toSet()
                 onConfirm(chosen, autoTypes)
             }) {
-                Text("Done (${pickedMap.value.size})")
+                Text("Done (${pickedMap.size})")
             }
         },
         dismissButton = {

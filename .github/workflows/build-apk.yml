@@ -64,6 +64,17 @@ jobs:
             echo "::warning::app/google-services.json not found in repo or GOOGLE_SERVICES_JSON secret. APK will compile, but Firebase Auth/Firestore requires google-services.json."
           fi
 
+      - name: Compute Auto-Increment App Version
+        run: |
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          APP_VERSION_CODE=$((100 + RUN_NUM))
+          APP_VERSION_NAME="1.${RUN_NUM}"
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
+          printf 'versionCode=%s\nversionName=%s\ncommit=%s\n\nLatest signed LabTrack Pro APK (Build #%s).\nInstall over your existing app to update in-place without losing login or data.\n' \
+            "$APP_VERSION_CODE" "$APP_VERSION_NAME" "$GITHUB_SHA" "$RUN_NUM" > release-notes.txt
+          echo "Building versionCode=$APP_VERSION_CODE versionName=$APP_VERSION_NAME"
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -98,6 +109,7 @@ jobs:
         continue-on-error: true
         with:
           tag_name: latest-apk
-          name: LabTrack Pro Debug APK
+          name: LabTrack Pro v${{ env.APP_VERSION_NAME }}
+          body_path: release-notes.txt
           files: LabTrack-Pro.apk
           make_latest: true

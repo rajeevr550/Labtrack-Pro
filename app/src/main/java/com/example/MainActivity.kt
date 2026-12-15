@@ -29,9 +29,11 @@ import androidx.compose.material.icons.filled.Biotech
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,6 +97,9 @@ import com.example.ui.theme.EmeraldSuccessBg
 import com.example.ui.theme.LabTrackTheme
 import com.example.ui.viewmodel.LabViewModel
 import com.example.ui.viewmodel.SyncState
+import com.example.util.AppUpdateChecker
+import com.example.util.AppUpdateInfo
+import com.example.util.UpdateCheckResult
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -186,6 +193,16 @@ fun AppNavigation() {
 
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
+    var detectedUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val result = AppUpdateChecker.checkForUpdate()
+        if (result is UpdateCheckResult.UpdateAvailable) {
+            detectedUpdate = result.info
+            showUpdateDialog = true
+        }
+    }
 
     val user = currentUser
     if (user == null) {
@@ -274,10 +291,74 @@ fun AppNavigation() {
                     LabTrackApp(
                         viewModel = viewModel,
                         currentUserEmail = user.email.orEmpty(),
+                        detectedUpdate = detectedUpdate,
+                        onOpenUpdateDialog = { info ->
+                            detectedUpdate = info
+                            showUpdateDialog = true
+                        },
                         onSignOut = { signOutUser(credentialManager, scope) }
                     )
                 }
             }
+        }
+    }
+
+    if (showUpdateDialog) {
+        detectedUpdate?.let { info ->
+            AlertDialog(
+                onDismissRequest = { showUpdateDialog = false },
+                modifier = Modifier.testTag("app_update_dialog"),
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = ClinicalTeal
+                    )
+                },
+                title = {
+                    Text(
+                        text = "New Update Available (v${info.versionName})",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})\n" +
+                                "Latest on GitHub: v${info.versionName} (Build ${info.versionCode})" +
+                                if (info.publishedAt.isNotBlank()) " • ${info.publishedAt}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Tap 'Download Update' to download LabTrack-Pro.apk in your browser, then open it and tap 'Update' — your Google login and data stay intact.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val opened = AppUpdateChecker.openApkDownloadInBrowser(context, info.downloadUrl)
+                            if (!opened) {
+                                AppUpdateChecker.openApkDownloadInBrowser(context, info.releasePageUrl)
+                            }
+                            showUpdateDialog = false
+                        },
+                        modifier = Modifier.testTag("download_update_button")
+                    ) {
+                        Text("Download Update")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showUpdateDialog = false },
+                        modifier = Modifier.testTag("dismiss_update_button")
+                    ) {
+                        Text("Later")
+                    }
+                }
+            )
         }
     }
 }
@@ -287,6 +368,8 @@ fun AppNavigation() {
 fun LabTrackApp(
     viewModel: LabViewModel,
     currentUserEmail: String,
+    detectedUpdate: AppUpdateInfo?,
+    onOpenUpdateDialog: (AppUpdateInfo) -> Unit,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -390,6 +473,18 @@ fun LabTrackApp(
                             }
                         },
                         actions = {
+                            if (detectedUpdate != null) {
+                                IconButton(
+                                    onClick = { onOpenUpdateDialog(detectedUpdate) },
+                                    modifier = Modifier.testTag("topbar_update_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdate,
+                                        contentDescription = "New app update available",
+                                        tint = EmeraldSuccess
+                                    )
+                                }
+                            }
                             if (centerSettings.joinCode.isNotBlank()) {
                                 Surface(
                                     onClick = {
@@ -552,6 +647,8 @@ fun LabTrackApp(
                             centerSettings = centerSettings,
                             currentUserId = viewModel.currentUserId,
                             currentUserEmail = currentUserEmail,
+                            detectedUpdate = detectedUpdate,
+                            onOpenUpdateDialog = onOpenUpdateDialog,
                             initialTab = requestedMastersTab ?: 0,
                             onConsumeInitialTab = { requestedMastersTab = null },
                             onSaveTest = { test -> viewModel.saveTest(test) },

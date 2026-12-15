@@ -11,4 +11,8 @@
     <string name="action_export_csv">Export CSV / Excel</string>
     <string name="action_backup_json">Backup JSON</string>
     <string name="action_restore_json">Restore JSON</string>
+    <string name="update_available_title">New App Update Available</string>
+    <string name="update_now_button">Download Update</string>
+    <string name="update_later_button">Later</string>
+    <string name="check_for_update_button">Check for App Update</string>
 </resources>

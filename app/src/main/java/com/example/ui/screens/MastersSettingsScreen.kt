@@ -44,11 +44,13 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import com.example.data.model.CenterSettings
 import com.example.data.model.CommissionType
 import com.example.data.model.DoctorItem
@@ -100,7 +103,10 @@ import com.example.ui.theme.EmeraldSuccessBg
 import com.example.ui.theme.IndigoInfo
 import com.example.ui.theme.IndigoInfoBg
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.AppUpdateChecker
+import com.example.util.AppUpdateInfo
 import com.example.util.FormatUtils
+import com.example.util.UpdateCheckResult
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -116,6 +122,8 @@ fun MastersSettingsScreen(
     centerSettings: CenterSettings,
     currentUserId: String,
     currentUserEmail: String,
+    detectedUpdate: AppUpdateInfo? = null,
+    onOpenUpdateDialog: (AppUpdateInfo) -> Unit = {},
     initialTab: Int = 0,
     onConsumeInitialTab: () -> Unit = {},
     onSaveTest: (TestCatalogItem) -> Unit,
@@ -209,6 +217,8 @@ fun MastersSettingsScreen(
                     centerSettings = centerSettings,
                     currentUserId = currentUserId,
                     currentUserEmail = currentUserEmail,
+                    detectedUpdate = detectedUpdate,
+                    onOpenUpdateDialog = onOpenUpdateDialog,
                     onSaveCenterSettings = onSaveCenterSettings,
                     onJoinCenterByCode = onJoinCenterByCode,
                     onSwitchToOwnCenter = onSwitchToOwnCenter,
@@ -733,6 +743,8 @@ private fun ReportsBackupTab(
     centerSettings: CenterSettings,
     currentUserId: String,
     currentUserEmail: String,
+    detectedUpdate: AppUpdateInfo?,
+    onOpenUpdateDialog: (AppUpdateInfo) -> Unit,
     onSaveCenterSettings: (CenterSettings) -> Unit,
     onJoinCenterByCode: (String, (Boolean) -> Unit) -> Unit,
     onSwitchToOwnCenter: () -> Unit,
@@ -748,6 +760,7 @@ private fun ReportsBackupTab(
     var csvScope by remember { mutableStateOf(CsvExportScope.TODAY) }
     var joinCodeInput by remember { mutableStateOf("") }
     var isJoiningCenter by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
 
     var centerName by remember(centerSettings) { mutableStateOf(centerSettings.centerName) }
     var centerAddress by remember(centerSettings) { mutableStateOf(centerSettings.centerAddress) }
@@ -982,6 +995,134 @@ private fun ReportsBackupTab(
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Sign Out")
+                        }
+                    }
+                }
+            }
+        }
+
+        // GitHub App Update Card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (detectedUpdate != null) EmeraldSuccess.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = if (detectedUpdate != null) EmeraldSuccess else ClinicalTeal
+                            )
+                            Text(
+                                text = "App Updates (GitHub)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        StatusPill(
+                            text = if (detectedUpdate != null) "v${detectedUpdate.versionName} Ready"
+                            else "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})",
+                            containerColor = if (detectedUpdate != null) EmeraldSuccessBg else ClinicalTealContainer,
+                            contentColor = if (detectedUpdate != null) EmeraldSuccess else ClinicalTeal
+                        )
+                    }
+
+                    Text(
+                        text = if (detectedUpdate != null) {
+                            "New update v${detectedUpdate.versionName} (Build ${detectedUpdate.versionCode}) is ready from your GitHub push. Download & install directly over this app."
+                        } else {
+                            "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}). Every GitHub push auto-publishes a signed update."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!isCheckingUpdate) {
+                                    isCheckingUpdate = true
+                                    scope.launch {
+                                        val result = AppUpdateChecker.checkForUpdate()
+                                        isCheckingUpdate = false
+                                        when (result) {
+                                            is UpdateCheckResult.UpdateAvailable -> onOpenUpdateDialog(result.info)
+                                            UpdateCheckResult.UpToDate -> onShowMessage(
+                                                "LabTrack Pro v${BuildConfig.VERSION_NAME} is already up to date!"
+                                            )
+                                            is UpdateCheckResult.Error -> onShowMessage(
+                                                "Unable to check updates: ${result.message}"
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("check_update_button")
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Checking...")
+                            } else {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Check Update")
+                            }
+                        }
+
+                        if (detectedUpdate != null) {
+                            Button(
+                                onClick = {
+                                    val opened = AppUpdateChecker.openApkDownloadInBrowser(
+                                        context,
+                                        detectedUpdate.downloadUrl
+                                    )
+                                    if (!opened) {
+                                        AppUpdateChecker.openApkDownloadInBrowser(
+                                            context,
+                                            detectedUpdate.releasePageUrl
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_download_update_button")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Download APK")
+                            }
                         }
                     }
                 }

@@ -13,11 +13,15 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val envVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+    val envVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
     applicationId = "com.aistudio.labtrack.krmxpt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = envVersionCode ?: 6
+    versionName = envVersionName ?: "1.5"
+
+    buildConfigField("String", "GITHUB_REPO", "\"rajeevr550/Labtrack-Pro\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
