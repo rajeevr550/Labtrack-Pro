@@ -1085,15 +1085,25 @@ private fun ReportsBackupTab(
                         )
                     }
 
+                    var updateStatusNote by remember { mutableStateOf<String?>(null) }
+
                     Text(
                         text = if (detectedUpdate != null) {
                             "New update v${detectedUpdate.versionName} (Build ${detectedUpdate.versionCode}) is ready from your GitHub push. Download & install directly over this app."
                         } else {
-                            "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}). Every GitHub push auto-publishes a signed update."
+                            "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Repo: ${BuildConfig.GITHUB_REPO}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    updateStatusNote?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1103,17 +1113,27 @@ private fun ReportsBackupTab(
                             onClick = {
                                 if (!isCheckingUpdate) {
                                     isCheckingUpdate = true
+                                    updateStatusNote = null
                                     scope.launch {
                                         val result = AppUpdateChecker.checkForUpdate()
                                         isCheckingUpdate = false
                                         when (result) {
-                                            is UpdateCheckResult.UpdateAvailable -> onOpenUpdateDialog(result.info)
-                                            UpdateCheckResult.UpToDate -> onShowMessage(
-                                                "LabTrack Pro v${BuildConfig.VERSION_NAME} is already up to date!"
-                                            )
-                                            is UpdateCheckResult.Error -> onShowMessage(
-                                                "Unable to check updates: ${result.message}"
-                                            )
+                                            is UpdateCheckResult.UpdateAvailable -> {
+                                                updateStatusNote = null
+                                                onOpenUpdateDialog(result.info)
+                                            }
+                                            is UpdateCheckResult.UpToDate -> {
+                                                val msg = if (result.remoteVersionCode != null && !result.remoteVersionName.isNullOrBlank()) {
+                                                    "Already up to date! Installed v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}), GitHub latest: v${result.remoteVersionName} (#${result.remoteVersionCode})"
+                                                } else {
+                                                    "LabTrack Pro v${BuildConfig.VERSION_NAME} is already up to date!"
+                                                }
+                                                onShowMessage(msg)
+                                            }
+                                            is UpdateCheckResult.Error -> {
+                                                updateStatusNote = result.message
+                                                onShowMessage("Update check failed: ${result.message}")
+                                            }
                                         }
                                     }
                                 }
@@ -1161,6 +1181,23 @@ private fun ReportsBackupTab(
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Download APK")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    AppUpdateChecker.openApkDownloadInBrowser(
+                                        context,
+                                        AppUpdateChecker.releasePageUrl()
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("open_releases_button")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open Releases")
                             }
                         }
                     }

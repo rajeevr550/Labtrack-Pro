@@ -69,11 +69,22 @@ jobs:
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
           APP_VERSION_CODE=$((100 + RUN_NUM))
           APP_VERSION_NAME="1.${RUN_NUM}"
+          PUBLISHED_DATE="$(date -u +%Y-%m-%d)"
           echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
           printf 'versionCode=%s\nversionName=%s\ncommit=%s\n\nLatest signed LabTrack Pro APK (Build #%s).\nInstall over your existing app to update in-place without losing login or data.\n' \
             "$APP_VERSION_CODE" "$APP_VERSION_NAME" "$GITHUB_SHA" "$RUN_NUM" > release-notes.txt
-          echo "Building versionCode=$APP_VERSION_CODE versionName=$APP_VERSION_NAME"
+          cat > version.json <<EOF
+          {
+            "versionCode": ${APP_VERSION_CODE},
+            "versionName": "${APP_VERSION_NAME}",
+            "commit": "${GITHUB_SHA}",
+            "publishedAt": "${PUBLISHED_DATE}",
+            "downloadUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest-apk/LabTrack-Pro.apk",
+            "releasePageUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/tag/latest-apk"
+          }
+          EOF
+          echo "Building versionCode=$APP_VERSION_CODE versionName=$APP_VERSION_NAME for $GITHUB_REPOSITORY"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -105,11 +116,18 @@ jobs:
           compression-level: 0
 
       - name: Publish Direct APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        continue-on-error: true
-        with:
-          tag_name: latest-apk
-          name: LabTrack Pro v${{ env.APP_VERSION_NAME }}
-          body_path: release-notes.txt
-          files: LabTrack-Pro.apk
-          make_latest: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release edit latest-apk \
+              --title "LabTrack Pro v${APP_VERSION_NAME}" \
+              --notes-file release-notes.txt \
+              --latest
+            gh release upload latest-apk LabTrack-Pro.apk version.json --clobber
+          else
+            gh release create latest-apk LabTrack-Pro.apk version.json \
+              --title "LabTrack Pro v${APP_VERSION_NAME}" \
+              --notes-file release-notes.txt \
+              --latest
+          fi

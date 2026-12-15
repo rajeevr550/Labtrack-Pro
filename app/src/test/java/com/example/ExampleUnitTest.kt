@@ -59,12 +59,36 @@ class ExampleUnitTest {
     val sampleJson = """{"body": "versionCode=108\nversionName=1.8"}"""
 
     assertEquals(
-      UpdateCheckResult.UpToDate,
+      UpdateCheckResult.UpToDate(remoteVersionCode = 108, remoteVersionName = "1.8"),
       AppUpdateChecker.parseGitHubReleaseUpdate(sampleJson, currentVersionCode = 108)
     )
     assertEquals(
-      UpdateCheckResult.UpToDate,
+      UpdateCheckResult.UpToDate(remoteVersionCode = 108, remoteVersionName = "1.8"),
       AppUpdateChecker.parseGitHubReleaseUpdate(sampleJson, currentVersionCode = 109)
+    )
+  }
+
+  @Test
+  fun parseGitHubReleaseUpdate_parsesVersionJsonAsset() {
+    val versionJson = """
+      {
+        "versionCode": 120,
+        "versionName": "1.20",
+        "publishedAt": "2026-12-15",
+        "downloadUrl": "https://github.com/rajeevr550/Labtrack-Pro/releases/download/latest-apk/LabTrack-Pro.apk",
+        "releasePageUrl": "https://github.com/rajeevr550/Labtrack-Pro/releases/tag/latest-apk"
+      }
+    """.trimIndent()
+
+    val result = AppUpdateChecker.parseGitHubReleaseUpdate(versionJson, currentVersionCode = 116)
+    assertTrue(result is UpdateCheckResult.UpdateAvailable)
+    val info = (result as UpdateCheckResult.UpdateAvailable).info
+    assertEquals(120, info.versionCode)
+    assertEquals("1.20", info.versionName)
+    assertEquals("2026-12-15", info.publishedAt)
+    assertEquals(
+      "https://github.com/rajeevr550/Labtrack-Pro/releases/download/latest-apk/LabTrack-Pro.apk",
+      info.downloadUrl
     )
   }
 
@@ -72,7 +96,7 @@ class ExampleUnitTest {
   fun parseGitHubReleaseUpdate_returnsUpToDate_whenMetadataMissing() {
     val legacyJson = """{"name": "LabTrack Pro Debug APK", "body": ""}"""
     assertEquals(
-      UpdateCheckResult.UpToDate,
+      UpdateCheckResult.UpToDate(),
       AppUpdateChecker.parseGitHubReleaseUpdate(legacyJson, currentVersionCode = 6)
     )
   }

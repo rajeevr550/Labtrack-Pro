@@ -15,13 +15,14 @@ android {
   defaultConfig {
     val envVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
     val envVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    val envGithubRepo = System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
     applicationId = "com.aistudio.labtrack.krmxpt"
     minSdk = 24
     targetSdk = 36
     versionCode = envVersionCode ?: 6
     versionName = envVersionName ?: "1.5"
 
-    buildConfigField("String", "GITHUB_REPO", "\"rajeevr550/Labtrack-Pro\"")
+    buildConfigField("String", "GITHUB_REPO", "\"${envGithubRepo ?: "rajeevr550/Labtrack-Pro"}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
