@@ -2,10 +2,13 @@ package com.example.util
 
 import android.net.Uri
 import com.example.data.model.CenterSettings
+import com.example.data.model.CommissionBalanceCalculator
 import com.example.data.model.CommissionStatus
 import com.example.data.model.CommissionType
 import com.example.data.model.DoctorItem
+import com.example.data.model.DoctorPaymentRecord
 import com.example.data.model.SampleRecord
+import com.example.data.model.StatementCommissionFilter
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -101,12 +104,38 @@ object FormatUtils {
         return "https://wa.me/$phone?text=${Uri.encode(message)}"
     }
 
-    fun buildReceiptHtml(sample: SampleRecord, center: CenterSettings): String {
+    fun buildReceiptHtml(
+        sample: SampleRecord,
+        center: CenterSettings,
+        hideTestPrices: Boolean = false
+    ): String {
         val testRows = sample.selectedTests.joinToString("") { test ->
+            if (hideTestPrices) {
+                """
+                <tr>
+                    <td style="padding: 6px 4px; border-bottom: 1px dashed #cbd5e1;">• ${escapeHtml(test.name)}</td>
+                </tr>
+                """.trimIndent()
+            } else {
+                """
+                <tr>
+                    <td style="padding: 6px 4px; border-bottom: 1px dashed #cbd5e1;">${escapeHtml(test.name)}</td>
+                    <td style="padding: 6px 4px; border-bottom: 1px dashed #cbd5e1; text-align: right; font-family: monospace;">${escapeHtml(formatInr(test.mrpRate))}</td>
+                </tr>
+                """.trimIndent()
+            }
+        }
+        val testTableHeader = if (hideTestPrices) {
             """
             <tr>
-                <td style="padding: 6px 4px; border-bottom: 1px dashed #cbd5e1;">${escapeHtml(test.name)}</td>
-                <td style="padding: 6px 4px; border-bottom: 1px dashed #cbd5e1; text-align: right; font-family: monospace;">${escapeHtml(formatInr(test.mrpRate))}</td>
+              <th>Test Description</th>
+            </tr>
+            """.trimIndent()
+        } else {
+            """
+            <tr>
+              <th>Test Description</th>
+              <th style="text-align:right;">Amount (₹)</th>
             </tr>
             """.trimIndent()
         }
@@ -169,10 +198,7 @@ object FormatUtils {
               <div class="section-label">Ordered Investigations</div>
               <table class="items">
                 <thead>
-                  <tr>
-                    <th>Test Description</th>
-                    <th style="text-align:right;">Amount (₹)</th>
-                  </tr>
+                  $testTableHeader
                 </thead>
                 <tbody>
                   $testRows
@@ -204,7 +230,6 @@ object FormatUtils {
 
               <div class="footer">
                 <div>
-                  <strong>Expected Report:</strong> ${escapeHtml(center.defaultDeliveryWindow)}<br/>
                   <strong>Status:</strong> $deliveryBadge
                 </div>
                 <div style="text-align:right;">
@@ -222,24 +247,26 @@ object FormatUtils {
         center: CenterSettings,
         samples: List<SampleRecord>,
         periodLabel: String,
-        statusFilterLabel: String
+        statusFilterLabel: String,
+        manualPayments: List<DoctorPaymentRecord> = emptyList(),
+        statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
     ): String {
         val totalBill = samples.sumOf { it.netPayable }
         val totalComm = samples.sumOf { it.doctorCommission }
-        val paidComm = samples.filter { it.commissionStatus == CommissionStatus.PAID }
-            .sumOf { it.doctorCommission }
-        val pendingComm = samples.filter { it.commissionStatus == CommissionStatus.UNPAID }
-            .sumOf { it.doctorCommission }
+        val (paidComm, pendingComm) = CommissionBalanceCalculator.computeStatementTotals(
+            filteredSamples = samples,
+            filteredPayments = manualPayments,
+            statusFilter = statusFilter
+        )
+        val pct = if (doctor.commissionValue % 1.0 == 0.0) {
+            doctor.commissionValue.toInt().toString()
+        } else {
+            doctor.commissionValue.toString()
+        }
         val rateText = when {
             doctor.selfDirect || doctor.commissionValue <= 0.0 -> "No Commission"
-            doctor.commissionType == CommissionType.PERCENTAGE -> {
-                val pct = if (doctor.commissionValue % 1.0 == 0.0) {
-                    doctor.commissionValue.toInt().toString()
-                } else {
-                    doctor.commissionValue.toString()
-                }
-                "$pct% of Net Bill"
-            }
+            doctor.commissionType == CommissionType.PERCENTAGE -> "$pct% Direct (Net Bill)"
+            doctor.commissionType == CommissionType.AFTER_B2B_PERCENTAGE -> "$pct% (After B2B Minus)"
             else -> "${formatInr(doctor.commissionValue)} / case"
         }
 
@@ -270,6 +297,16 @@ object FormatUtils {
                     )
                 }
             }
+            if (manualPayments.isNotEmpty()) {
+                appendLine("----------------------------")
+                appendLine("*Manual Payments Recorded:*")
+                manualPayments.forEachIndexed { idx, p ->
+                    val notePart = if (p.notes.isNotBlank()) " (${p.notes})" else ""
+                    appendLine(
+                        "${idx + 1}. ${formatDateOnly(p.paidAtMillis)} | ${formatInr(p.amount)} [${p.paymentMode.label}]$notePart"
+                    )
+                }
+            }
             appendLine("----------------------------")
             appendLine("Generated on ${formatDateOnly(System.currentTimeMillis())}")
         }
@@ -280,10 +317,20 @@ object FormatUtils {
         center: CenterSettings,
         samples: List<SampleRecord>,
         periodLabel: String,
-        statusFilterLabel: String
+        statusFilterLabel: String,
+        manualPayments: List<DoctorPaymentRecord> = emptyList(),
+        statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
     ): String {
         val phone = sanitizePhoneForWhatsApp(doctor.phone)
-        val message = buildDoctorStatementText(doctor, center, samples, periodLabel, statusFilterLabel)
+        val message = buildDoctorStatementText(
+            doctor = doctor,
+            center = center,
+            samples = samples,
+            periodLabel = periodLabel,
+            statusFilterLabel = statusFilterLabel,
+            manualPayments = manualPayments,
+            statusFilter = statusFilter
+        )
         return "https://wa.me/$phone?text=${Uri.encode(message)}"
     }
 
@@ -292,24 +339,26 @@ object FormatUtils {
         center: CenterSettings,
         samples: List<SampleRecord>,
         periodLabel: String,
-        statusFilterLabel: String
+        statusFilterLabel: String,
+        manualPayments: List<DoctorPaymentRecord> = emptyList(),
+        statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
     ): String {
         val totalBill = samples.sumOf { it.netPayable }
         val totalComm = samples.sumOf { it.doctorCommission }
-        val paidComm = samples.filter { it.commissionStatus == CommissionStatus.PAID }
-            .sumOf { it.doctorCommission }
-        val pendingComm = samples.filter { it.commissionStatus == CommissionStatus.UNPAID }
-            .sumOf { it.doctorCommission }
+        val (paidComm, pendingComm) = CommissionBalanceCalculator.computeStatementTotals(
+            filteredSamples = samples,
+            filteredPayments = manualPayments,
+            statusFilter = statusFilter
+        )
+        val pct = if (doctor.commissionValue % 1.0 == 0.0) {
+            doctor.commissionValue.toInt().toString()
+        } else {
+            doctor.commissionValue.toString()
+        }
         val rateText = when {
             doctor.selfDirect || doctor.commissionValue <= 0.0 -> "No Commission"
-            doctor.commissionType == CommissionType.PERCENTAGE -> {
-                val pct = if (doctor.commissionValue % 1.0 == 0.0) {
-                    doctor.commissionValue.toInt().toString()
-                } else {
-                    doctor.commissionValue.toString()
-                }
-                "$pct%"
-            }
+            doctor.commissionType == CommissionType.PERCENTAGE -> "$pct% Direct"
+            doctor.commissionType == CommissionType.AFTER_B2B_PERCENTAGE -> "$pct% (-B2B)"
             else -> "${formatInr(doctor.commissionValue)}/case"
         }
 
@@ -341,6 +390,50 @@ object FormatUtils {
                 </tr>
                 """.trimIndent()
             }.joinToString("")
+        }
+
+        val manualPaymentSection = if (manualPayments.isEmpty()) {
+            ""
+        } else {
+            val totalManual = manualPayments.sumOf { it.amount }
+            val payRows = manualPayments.mapIndexed { idx, p ->
+                """
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td>${escapeHtml(formatDateOnly(p.paidAtMillis))}</td>
+                    <td>${escapeHtml(p.paymentMode.label)}</td>
+                    <td>${escapeHtml(p.notes.ifBlank { "-" })}</td>
+                    <td class="num">${escapeHtml(formatInr(p.amount))}</td>
+                </tr>
+                """.trimIndent()
+            }.joinToString("")
+            """
+            <div style="margin-top:16px;">
+              <div style="font-size:11px;font-weight:bold;color:#0b646a;text-transform:uppercase;margin-bottom:6px;">
+                Manual Payments Recorded
+              </div>
+              <table class="cases">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Payment Date</th>
+                    <th>Mode</th>
+                    <th>Notes</th>
+                    <th class="num">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  $payRows
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">TOTAL MANUAL PAYMENTS (${manualPayments.size})</td>
+                    <td class="num">${escapeHtml(formatInr(totalManual))}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            """.trimIndent()
         }
 
         return """
@@ -421,6 +514,8 @@ object FormatUtils {
                   </tr>
                 </tfoot>
               </table>
+
+              $manualPaymentSection
 
               <div class="footer">
                 <div>Generated: ${escapeHtml(formatDateTime(System.currentTimeMillis()))}</div>

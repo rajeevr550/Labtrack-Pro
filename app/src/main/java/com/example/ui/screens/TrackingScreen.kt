@@ -75,6 +75,7 @@ import com.example.data.model.PaymentMode
 import com.example.data.model.ReportStatus
 import com.example.data.model.SampleRecord
 import com.example.data.model.TrackingFilter
+import com.example.ui.components.ChangeSampleIdDialog
 import com.example.ui.components.CollectDueDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.openWhatsAppNotification
@@ -106,6 +107,7 @@ fun TrackingScreen(
     onToggleCommissionPaid: (SampleRecord) -> Unit,
     onOpenReceipt: (SampleRecord) -> Unit,
     onEditSample: (SampleRecord) -> Unit,
+    onChangeSampleId: (SampleRecord, String) -> Unit = { _, _ -> },
     onDeleteSample: (SampleRecord) -> Unit,
     onNewSampleClick: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -114,6 +116,7 @@ fun TrackingScreen(
     val context = LocalContext.current
     var sampleForDueCollection by remember { mutableStateOf<SampleRecord?>(null) }
     var sampleForDeleteConfirm by remember { mutableStateOf<SampleRecord?>(null) }
+    var sampleForIdChange by remember { mutableStateOf<SampleRecord?>(null) }
 
     Column(
         modifier = modifier
@@ -232,6 +235,7 @@ fun TrackingScreen(
                             },
                             onPrintReceipt = { onOpenReceipt(sample) },
                             onEdit = { onEditSample(sample) },
+                            onChangeSampleId = { sampleForIdChange = sample },
                             onDelete = { sampleForDeleteConfirm = sample }
                         )
                     }
@@ -272,6 +276,17 @@ fun TrackingScreen(
             }
         )
     }
+
+    sampleForIdChange?.let { target ->
+        ChangeSampleIdDialog(
+            sample = target,
+            onDismiss = { sampleForIdChange = null },
+            onConfirmChange = { newId ->
+                onChangeSampleId(target, newId)
+                sampleForIdChange = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -285,6 +300,7 @@ private fun SampleTrackingCard(
     onWhatsAppClick: () -> Unit,
     onPrintReceipt: () -> Unit,
     onEdit: () -> Unit,
+    onChangeSampleId: () -> Unit,
     onDelete: () -> Unit
 ) {
     var dispatchMenuOpen by remember { mutableStateOf(false) }
@@ -315,16 +331,29 @@ private fun SampleTrackingCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
+                            onClick = onChangeSampleId,
                             color = ClinicalTealContainer,
-                            shape = MaterialTheme.shapes.extraSmall
+                            shape = MaterialTheme.shapes.extraSmall,
+                            modifier = Modifier.testTag("change_sample_id_pill_${sample.sampleId}")
                         ) {
-                            Text(
-                                text = sample.sampleId,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ClinicalTeal,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = sample.sampleId,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ClinicalTeal,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Change Sample ID",
+                                    tint = ClinicalTeal,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                         Text(
                             text = FormatUtils.formatDateTime(sample.collectedAtMillis),
@@ -367,6 +396,14 @@ private fun SampleTrackingCard(
                                 onClick = {
                                     overflowMenuOpen = false
                                     onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Change Sample ID") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuOpen = false
+                                    onChangeSampleId()
                                 }
                             )
                             if (sample.balanceDue > 0.0) {

@@ -72,7 +72,7 @@ service cloud.firestore {
              data.specialty is string && data.specialty.size() <= 120 &&
              data.phone is string && data.phone.size() <= 20 &&
              data.selfDirect is bool &&
-             data.commissionType in ['PERCENTAGE', 'FIXED'] &&
+             data.commissionType in ['PERCENTAGE', 'AFTER_B2B_PERCENTAGE', 'FIXED'] &&
              data.commissionValue is number && data.commissionValue >= 0 && data.commissionValue <= 100000;
     }
 
@@ -114,6 +114,18 @@ service cloud.firestore {
              data.reportStatus in ['Undelivered', 'Delivered'] &&
              (!('reportDeliveredAtMillis' in data) || (data.reportDeliveredAtMillis is int && data.reportDeliveredAtMillis >= 0)) &&
              data.notes is string && data.notes.size() <= 500 &&
+             data.createdByUid is string && isValidId(data.createdByUid);
+    }
+
+    function isValidDoctorPayment(data) {
+      return data.centerId is string && isValidId(data.centerId) &&
+             isValidMemberList(data.memberUids) &&
+             data.doctorId is string && data.doctorId.size() <= 128 &&
+             data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 120 &&
+             data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+             data.paymentMode in ['Cash', 'UPI', 'Card'] &&
+             data.paidAtMillis is int && data.paidAtMillis > 0 &&
+             data.notes is string && data.notes.size() <= 300 &&
              data.createdByUid is string && isValidId(data.createdByUid);
     }
 
@@ -279,6 +291,44 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(centerId) && isValidId(doctorId) && request.auth.uid in existing().memberUids && existing().selfDirect == false;
       }
 
+      match /doctor_payments/{paymentId} {
+        allow get: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(paymentId) &&
+                         incoming().centerId == centerId &&
+                         incoming().createdByUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'centerId', 'memberUids', 'doctorId', 'doctorName',
+                           'amount', 'paymentMode', 'paidAtMillis', 'notes',
+                           'createdByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'centerId', 'memberUids', 'doctorId', 'doctorName',
+                           'amount', 'paymentMode', 'paidAtMillis', 'notes',
+                           'createdByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDoctorPayment(incoming()) &&
+                         exists(/databases/$(database)/documents/centers/$(centerId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/centers/$(centerId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(centerId) && isValidId(paymentId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidDoctorPayment(incoming()) &&
+                         incoming().centerId == existing().centerId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(centerId) && isValidId(paymentId) && request.auth.uid in existing().memberUids;
+      }
+
       match /partner_labs/{labId} {
         allow get: if isSignedIn() && isValidId(centerId) && isValidId(labId) && request.auth.uid in existing().memberUids;
         allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
@@ -379,6 +429,10 @@ service cloud.firestore {
                            // Action 6: Sync memberUids when new phone joins center
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'memberUids', 'updatedAt'
+                           ]) ||
+                           // Action 7: Quick rename sampleId
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'sampleId', 'updatedAt'
                            ])
                          );
 

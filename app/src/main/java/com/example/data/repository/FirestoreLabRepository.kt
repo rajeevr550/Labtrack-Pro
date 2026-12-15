@@ -7,6 +7,7 @@ import com.example.data.model.CommissionStatus
 import com.example.data.model.CommissionType
 import com.example.data.model.DispatchStatus
 import com.example.data.model.DoctorItem
+import com.example.data.model.DoctorPaymentRecord
 import com.example.data.model.Gender
 import com.example.data.model.OrderedTest
 import com.example.data.model.PartnerLabItem
@@ -235,6 +236,22 @@ class FirestoreLabRepository(
         )
     }
 
+    fun observeDoctorPayments(centerId: String, uid: String): Flow<List<DoctorPaymentRecord>> = flow {
+        val path = "centers/$centerId/doctor_payments"
+        emitAll(
+            db.collection("centers").document(centerId).collection("doctor_payments")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { it.toDoctorPaymentRecord() }
+                        .sortedByDescending { it.paidAtMillis }
+                }
+                .catch { error ->
+                    handleFlowCatch(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
     suspend fun joinCenterByCode(rawCode: String): Result<String> {
         val code = rawCode.trim().uppercase()
         if (!code.matches(Regex("^[A-Z0-9]{6}$"))) {
@@ -330,7 +347,7 @@ class FirestoreLabRepository(
             val uid = requireUserId()
             if (!memberUids.contains(uid)) return
 
-            val subcollections = listOf("tests", "doctors", "partner_labs", "samples")
+            val subcollections = listOf("tests", "doctors", "doctor_payments", "partner_labs", "samples")
             for (sub in subcollections) {
                 val docs = db.collection("centers").document(centerId).collection(sub)
                     .whereArrayContains("memberUids", uid)
@@ -536,6 +553,27 @@ class FirestoreLabRepository(
         }
     }
 
+    suspend fun updateSampleId(centerId: String, sample: SampleRecord, newSampleId: String): Result<String> {
+        val path = "centers/$centerId/samples/${sample.id}"
+        return try {
+            requireUserId()
+            val cleaned = newSampleId.trim().take(60)
+            require(cleaned.isNotBlank()) { "Sample ID cannot be blank." }
+            db.document(path).update(
+                mapOf(
+                    "sampleId" to cleaned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(cleaned)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun collectBalanceDue(centerId: String, sample: SampleRecord, mode: PaymentMode): Result<Unit> {
         val path = "centers/$centerId/samples/${sample.id}"
         return try {
@@ -606,6 +644,66 @@ class FirestoreLabRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addDoctorPayment(
+        centerId: String,
+        memberUids: List<String>,
+        doctor: DoctorItem,
+        amount: Double,
+        paymentMode: PaymentMode,
+        notes: String,
+        paidAtMillis: Long = System.currentTimeMillis()
+    ): Result<String> {
+        var path = "centers/$centerId/doctor_payments"
+        return try {
+            val uid = requireUserId()
+            require(amount > 0.0 && amount <= 1_000_000.0) { "Amount must be between ₹1 and ₹10,00,000." }
+            val safeMode = when (paymentMode) {
+                PaymentMode.CASH, PaymentMode.UPI, PaymentMode.CARD -> paymentMode
+                PaymentMode.DUE -> PaymentMode.CASH
+            }
+            val members = if (memberUids.contains(uid)) memberUids else (memberUids + uid).distinct()
+            val ref = db.collection("centers").document(centerId)
+                .collection("doctor_payments").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "centerId" to centerId,
+                    "memberUids" to members,
+                    "doctorId" to doctor.id.take(128),
+                    "doctorName" to doctor.name.take(120).ifBlank { "Doctor" },
+                    "amount" to amount,
+                    "paymentMode" to safeMode.label,
+                    "paidAtMillis" to paidAtMillis.coerceAtLeast(1L),
+                    "notes" to notes.trim().take(300),
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDoctorPayment(centerId: String, paymentId: String): Result<Unit> {
+        val path = "centers/$centerId/doctor_payments/$paymentId"
+        return try {
+            requireUserId()
+            require(paymentId.isNotBlank())
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1094,12 +1192,12 @@ class FirestoreLabRepository(
 
     /**
      * One-time idempotent sync that adds the Serum Collection Center Rate List tests and partner labs
-     * to already-initialized centers without deleting or overwriting user-customized items later.
+     * and removes legacy overlapping/duplicate entries without overwriting user-customized items later.
      */
     suspend fun syncRateListCatalogIfNeeded(centerId: String) {
         if (centerId.isBlank()) return
         val prefs = appContext?.getSharedPreferences("labtrack_prefs", Context.MODE_PRIVATE)
-        val prefKey = "pdf_ratelist_v1_synced_$centerId"
+        val prefKey = "pdf_ratelist_v2_dedup_$centerId"
         if (prefs?.getBoolean(prefKey, false) == true) return
 
         try {
@@ -1118,27 +1216,38 @@ class FirestoreLabRepository(
                 .get()
                 .await()
                 .documents
-            val existingTestsByName = existingTestSnaps.mapNotNull { doc ->
-                val item = doc.toTestCatalogItem() ?: return@mapNotNull null
-                item.name.trim().lowercase() to doc
-            }.toMap()
+            val existingTestItems = existingTestSnaps.mapNotNull { it.toTestCatalogItem() }
 
-            val signatureCount = listOf("vitamin d & b12", "bs(r)", "r/e of urine", "mf test", "direct bilirubin")
-                .count { existingTestsByName.containsKey(it) }
-            if (signatureCount >= 4) {
-                prefs?.edit()?.putBoolean(prefKey, true)?.apply()
-                return
+            // 1. Delete any duplicate / legacy overlapping test docs first
+            val duplicateTestIds = findDuplicateTestIdsToRemove(existingTestItems)
+            if (duplicateTestIds.isNotEmpty()) {
+                duplicateTestIds.chunked(400).forEach { chunk ->
+                    val delBatch = db.batch()
+                    chunk.forEach { docId -> delBatch.delete(testsCol.document(docId)) }
+                    delBatch.commit().await()
+                }
             }
 
+            val duplicateTestIdSet = duplicateTestIds.toSet()
+            val remainingTestsByName = existingTestSnaps
+                .filterNot { duplicateTestIdSet.contains(it.id) }
+                .mapNotNull { doc ->
+                    val item = doc.toTestCatalogItem() ?: return@mapNotNull null
+                    normalizeCatalogKey(item.name) to doc
+                }
+                .toMap()
+
+            // 2. Ensure all 37 PDF rate-list tests exist using deterministic doc IDs (multi-phone safe)
             val batch = db.batch()
             var writeCount = 0
 
             defaultTests().forEach { target ->
-                val key = target.name.trim().lowercase()
-                val existingDoc = existingTestsByName[key]
+                val key = normalizeCatalogKey(target.name)
+                val existingDoc = remainingTestsByName[key]
                 if (existingDoc == null) {
+                    val deterministicDoc = testsCol.document("ratelist_$key")
                     batch.set(
-                        testsCol.document(),
+                        deterministicDoc,
                         mapOf(
                             "centerId" to centerId,
                             "memberUids" to centerMembers,
@@ -1167,25 +1276,34 @@ class FirestoreLabRepository(
                 }
             }
 
+            // 3. Deduplicate partner labs & ensure PDF rate-list partner labs exist
             val labsCol = db.collection("centers").document(centerId).collection("partner_labs")
-            val existingLabs = labsCol
+            val existingLabSnaps = labsCol
                 .whereArrayContains("memberUids", uid)
                 .get()
                 .await()
                 .documents
-                .mapNotNull { it.getString("name")?.trim()?.lowercase() }
+            val existingLabItems = existingLabSnaps.mapNotNull { it.toPartnerLabItem() }
+            val duplicateLabIds = findDuplicateLabIdsToRemove(existingLabItems)
+            if (duplicateLabIds.isNotEmpty()) {
+                duplicateLabIds.chunked(400).forEach { chunk ->
+                    val delBatch = db.batch()
+                    chunk.forEach { docId -> delBatch.delete(labsCol.document(docId)) }
+                    delBatch.commit().await()
+                }
+            }
+
+            val duplicateLabIdSet = duplicateLabIds.toSet()
+            val remainingLabKeys = existingLabItems
+                .filterNot { duplicateLabIdSet.contains(it.id) }
+                .map { canonicalLabKey(it.name) }
+                .toSet()
 
             defaultPartnerLabs().forEach { lab ->
-                val targetLower = lab.name.trim().lowercase()
-                val alreadyPresent = existingLabs.any { existingName ->
-                    existingName == targetLower ||
-                        (targetLower.contains("thyrocare") && existingName.contains("thyrocare")) ||
-                        (targetLower.contains("lal path") && existingName.contains("lal path")) ||
-                        (targetLower.contains("serum analysis") && existingName.contains("serum analysis"))
-                }
-                if (!alreadyPresent) {
+                val canonicalKey = canonicalLabKey(lab.name)
+                if (!remainingLabKeys.contains(canonicalKey)) {
                     batch.set(
-                        labsCol.document(),
+                        labsCol.document("ratelist_lab_$canonicalKey"),
                         mapOf(
                             "centerId" to centerId,
                             "memberUids" to centerMembers,
@@ -1356,11 +1474,178 @@ class FirestoreLabRepository(
         )
     }
 
+    private fun DocumentSnapshot.toDoctorPaymentRecord(): DoctorPaymentRecord? {
+        val amount = (get("amount") as? Number)?.toDouble() ?: return null
+        if (amount <= 0.0) return null
+        val members = (get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        return DoctorPaymentRecord(
+            id = id,
+            centerId = getString("centerId") ?: "",
+            memberUids = members,
+            doctorId = getString("doctorId") ?: "",
+            doctorName = getString("doctorName") ?: "",
+            amount = amount,
+            paymentMode = PaymentMode.fromLabel(getString("paymentMode") ?: PaymentMode.CASH.label),
+            paidAtMillis = (get("paidAtMillis") as? Number)?.toLong() ?: System.currentTimeMillis(),
+            notes = getString("notes") ?: "",
+            createdByUid = getString("createdByUid") ?: "",
+            createdAt = getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
     private fun defaultTests(): List<TestCatalogItem> = rateListCatalog()
 
     private fun defaultPartnerLabs(): List<PartnerLabItem> = rateListPartnerLabs()
 
     companion object {
+        private val legacyTestAliasToCanonicalKey: Map<String, String> = mapOf(
+            "cbccompletebloodcount" to "cbc",
+            "completebloodcountcbc" to "cbc",
+            "completebloodcount" to "cbc",
+            "bloodsugarfastingfbs" to "bloodsugarfpp",
+            "fastingbloodsugarfbs" to "bloodsugarfpp",
+            "fbs" to "bloodsugarfpp",
+            "bloodsugarppppbs" to "bloodsugarfpp",
+            "postprandialbloodsugarppbs" to "bloodsugarfpp",
+            "ppbs" to "bloodsugarfpp",
+            "bloodsugarrandom" to "bsr",
+            "bloodsugarrandomrbs" to "bsr",
+            "randombloodsugarrbs" to "bsr",
+            "rbs" to "bsr",
+            "csofurine" to "csculturesensitivity",
+            "urinecs" to "csculturesensitivity",
+            "urineculturesensitivity" to "csculturesensitivity",
+            "culturesensitivityofurine" to "csculturesensitivity",
+            "liverfunctiontestlft" to "lftliverfunctiontest",
+            "kidneyfunctiontestkft" to "kftkidneyfunctiontest",
+            "thyroidprofilet3t4tsh" to "t3t4tsh",
+            "thyroidprofile" to "t3t4tsh",
+            "urineroutinemicroscopy" to "reofurine",
+            "urineroutineandmicroscopy" to "reofurine",
+            "urinere" to "reofurine",
+            "urineroutine" to "reofurine",
+            "denguens1igm" to "dengue",
+            "denguens1" to "dengue",
+            "dengueantigen" to "dengue",
+            "typhidottyphoid" to "typhoid",
+            "typhidotigm" to "typhoid",
+            "typhidot" to "typhoid",
+            "malariaantigenmp" to "mpkitmalaria",
+            "mpmalaria" to "mpkitmalaria",
+            "malariaparasitemp" to "mpkitmalaria",
+            "vdrl" to "vdrlrpr",
+            "widal" to "widaltest",
+            "creactiveproteincrp" to "crp",
+            "crpcreactiveprotein" to "crp",
+            "erythrocytesedimentationrateesr" to "esr",
+            "esrerythrocytesedimentationrate" to "esr",
+            "glycosylatedhemoglobinhba1c" to "hba1c",
+            "hba1cglycosylatedhemoglobin" to "hba1c",
+            "abobloodgrouping" to "abobloodgroup",
+            "bloodgroupabo" to "abobloodgroup",
+            "serumcholesterol" to "cholesterol",
+            "totalcholesterol" to "cholesterol",
+            "serumelectrolytes" to "electrolytes",
+            "serumuricacid" to "uricacid",
+            "creatinineserum" to "serumcreatinine",
+            "creatinine" to "serumcreatinine",
+            "rheumatoidfactorra" to "rafactor",
+            "rafactorrheumatoidfactor" to "rafactor",
+            "rheumatoidfactor" to "rafactor",
+            "sgotast" to "sgot",
+            "sgptalt" to "sgpt",
+            "serumcalcium" to "calcium",
+            "uricacidserum" to "uricacid",
+            "lipidprofilecomplete" to "lipidprofile"
+        )
+
+        fun normalizeCatalogKey(name: String): String {
+            return name.trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+        }
+
+        fun canonicalLabKey(name: String): String {
+            val k = normalizeCatalogKey(name)
+            return when {
+                k.contains("thyrocare") -> "thyrocaretechnologieslimited"
+                k.contains("lalpath") -> "drlalpathlabs"
+                k.contains("serumanalysis") -> "serumanalysiscentrepvtltd"
+                k.contains("apollodiagnostics") || k == "apollo" -> "apollodiagnostics"
+                k == "inhouselab" -> "inhouselab"
+                else -> k
+            }
+        }
+
+        fun findDuplicateTestIdsToRemove(tests: List<TestCatalogItem>): List<String> {
+            if (tests.isEmpty()) return emptyList()
+            val rateListByKey = rateListCatalog().associateBy { normalizeCatalogKey(it.name) }
+            val presentNormalizedKeys = tests.map { normalizeCatalogKey(it.name) }.toSet()
+
+            val toDelete = linkedSetOf<String>()
+
+            // 1. Remove legacy starter aliases whenever the canonical PDF Rate List test exists
+            tests.forEach { item ->
+                if (item.id.isBlank()) return@forEach
+                val norm = normalizeCatalogKey(item.name)
+                val canonical = legacyTestAliasToCanonicalKey[norm]
+                if (canonical != null && presentNormalizedKeys.contains(canonical)) {
+                    toDelete.add(item.id)
+                }
+            }
+
+            // 2. Remove exact/normalized duplicates (keep the best single entry per normalized key)
+            tests.filter { it.id.isNotBlank() && !toDelete.contains(it.id) }
+                .groupBy { normalizeCatalogKey(it.name) }
+                .forEach { (normKey, group) ->
+                    if (group.size > 1) {
+                        val expected = rateListByKey[normKey]
+                        val keeper = group.maxByOrNull { item ->
+                            var score = 0
+                            if (expected != null && item.name == expected.name) score += 4
+                            if (expected != null && item.mrpRate == expected.mrpRate) score += 2
+                            if (item.id.startsWith("ratelist_")) score += 1
+                            score
+                        } ?: group.first()
+                        group.forEach { item ->
+                            if (item.id != keeper.id) {
+                                toDelete.add(item.id)
+                            }
+                        }
+                    }
+                }
+
+            return toDelete.toList()
+        }
+
+        fun findDuplicateLabIdsToRemove(labs: List<PartnerLabItem>): List<String> {
+            if (labs.isEmpty()) return emptyList()
+            val rateListNames = rateListPartnerLabs().associateBy { canonicalLabKey(it.name) }
+            val toDelete = linkedSetOf<String>()
+
+            labs.filter { it.id.isNotBlank() }
+                .groupBy { canonicalLabKey(it.name) }
+                .forEach { (key, group) ->
+                    if (group.size > 1) {
+                        val expected = rateListNames[key]
+                        val keeper = group.maxByOrNull { lab ->
+                            var score = 0
+                            if (lab.inHouse) score += 10
+                            if (expected != null && lab.name == expected.name) score += 4
+                            if (lab.id.startsWith("ratelist_lab_")) score += 1
+                            score
+                        } ?: group.first()
+                        group.forEach { lab ->
+                            // Respect firestore.rules: never attempt to delete inHouse == true labs
+                            if (lab.id != keeper.id && !lab.inHouse) {
+                                toDelete.add(lab.id)
+                            }
+                        }
+                    }
+                }
+
+            return toDelete.toList()
+        }
+
         fun rateListCatalog(): List<TestCatalogItem> = listOf(
             TestCatalogItem(name = "CBC", category = "Hematology", mrpRate = 300.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
             TestCatalogItem(name = "BS(R)", category = "Biochemistry", mrpRate = 50.0, b2bCost = 0.0, defaultSampleType = "Fluoride"),

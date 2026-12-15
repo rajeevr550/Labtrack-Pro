@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -113,8 +115,14 @@ fun NewSampleScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
 
-    var sampleId by remember(editingSample, suggestedSampleId) {
+    var sampleIdManuallyEdited by remember(editingSample) { mutableStateOf(false) }
+    var sampleId by remember(editingSample) {
         mutableStateOf(editingSample?.sampleId ?: suggestedSampleId)
+    }
+    LaunchedEffect(suggestedSampleId, editingSample, sampleIdManuallyEdited) {
+        if (editingSample == null && !sampleIdManuallyEdited) {
+            sampleId = suggestedSampleId
+        }
     }
     var collectedAtMillis by remember(editingSample) {
         mutableLongStateOf(editingSample?.collectedAtMillis ?: System.currentTimeMillis())
@@ -196,20 +204,61 @@ fun NewSampleScreen(
         }
     }
 
+    var commissionModeForSample by remember(editingSample) {
+        mutableStateOf(
+            selectedDoctor?.commissionType?.takeIf { it != CommissionType.FIXED }
+                ?: CommissionType.PERCENTAGE
+        )
+    }
+    var syncedDoctorIdForMode by remember(editingSample) {
+        mutableStateOf(selectedDoctor?.id)
+    }
+    LaunchedEffect(selectedDoctor?.id, editingSample) {
+        val doc = selectedDoctor
+        if (doc != null && doc.id != syncedDoctorIdForMode) {
+            syncedDoctorIdForMode = doc.id
+            if (doc.commissionType != CommissionType.FIXED) {
+                commissionModeForSample = doc.commissionType
+            }
+        }
+    }
+
+    val selectedTestsB2bTotal = selectedTests.sumOf { it.b2bCost }
+    var b2bAutoSync by remember(editingSample) { mutableStateOf(true) }
+    var b2bCostText by remember(editingSample) {
+        mutableStateOf(formatEditableAmount(editingSample?.selectedTests?.sumOf { it.b2bCost } ?: 0.0))
+    }
+    LaunchedEffect(selectedTestsB2bTotal, b2bAutoSync) {
+        if (b2bAutoSync) {
+            b2bCostText = formatEditableAmount(selectedTestsB2bTotal)
+        }
+    }
+    val totalB2bCost = (b2bCostText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+
     var commissionAutoSync by remember(editingSample) { mutableStateOf(editingSample == null) }
     var doctorCommissionText by remember(editingSample) {
         mutableStateOf(
             if (editingSample != null && editingSample.doctorCommission > 0) {
-                editingSample.doctorCommission.toInt().toString()
+                formatEditableAmount(editingSample.doctorCommission)
             } else "0"
         )
     }
 
-    LaunchedEffect(selectedDoctor, netPayable, commissionAutoSync) {
+    LaunchedEffect(selectedDoctor, netPayable, totalB2bCost, commissionModeForSample, commissionAutoSync) {
         if (commissionAutoSync) {
-            val computed = CommissionCalculator.calculate(selectedDoctor, netPayable)
+            val effectiveOverride = if (selectedDoctor?.commissionType == CommissionType.FIXED) {
+                CommissionType.FIXED
+            } else {
+                commissionModeForSample
+            }
+            val computed = CommissionCalculator.calculate(
+                doctor = selectedDoctor,
+                netPayable = netPayable,
+                totalB2bCost = totalB2bCost,
+                overrideCommissionType = effectiveOverride
+            )
             doctorCommissionText = if (computed > 0.0) {
-                if (computed % 1.0 == 0.0) computed.toInt().toString() else computed.toString()
+                formatEditableAmount(computed)
             } else "0"
         }
     }
@@ -349,8 +398,21 @@ fun NewSampleScreen(
                 ) {
                     OutlinedTextField(
                         value = sampleId,
-                        onValueChange = { sampleId = it },
-                        label = { Text("Sample ID / Barcode") },
+                        onValueChange = {
+                            sampleId = it.take(60)
+                            sampleIdManuallyEdited = true
+                        },
+                        label = { Text("Sample ID (Editable)") },
+                        trailingIcon = if (editingSample == null && sampleIdManuallyEdited && sampleId != suggestedSampleId) {
+                            {
+                                IconButton(onClick = {
+                                    sampleId = suggestedSampleId
+                                    sampleIdManuallyEdited = false
+                                }) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Reset Sample ID")
+                                }
+                            }
+                        } else null,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold),
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("sample_id_input")
@@ -422,12 +484,15 @@ fun NewSampleScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Gender.entries.forEach { g ->
                                 FilterChip(
                                     selected = gender == g,
                                     onClick = { gender = g },
-                                    label = { Text(g.label) }
+                                    label = { Text(g.label, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -491,34 +556,20 @@ fun NewSampleScreen(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { showDoctorPickerDialog = true }) {
-                            Text("Search Doctor")
-                        }
-                        doctors.firstOrNull { it.selfDirect }?.let { selfDoc ->
-                            TextButton(onClick = {
-                                selectedDoctor = selfDoc
-                                commissionAutoSync = true
-                            }) {
-                                Text("Self / Direct")
-                            }
-                        }
+                    TextButton(onClick = { showDoctorPickerDialog = true }) {
+                        Text("Search Doctor")
                     }
-                    selectedDoctor?.takeIf { !it.selfDirect && it.commissionValue > 0 }?.let { doc ->
-                        val rateLabel = if (doc.commissionType == CommissionType.PERCENTAGE) {
-                            "${doc.commissionValue.toInt()}% commission"
-                        } else {
-                            "${FormatUtils.formatInr(doc.commissionValue)} fixed"
+                    doctors.firstOrNull { it.selfDirect }?.let { selfDoc ->
+                        TextButton(onClick = {
+                            selectedDoctor = selfDoc
+                            syncedDoctorIdForMode = selfDoc.id
+                            commissionAutoSync = true
+                        }) {
+                            Text("Self / Direct")
                         }
-                        Text(
-                            text = rateLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = IndigoInfo,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }
@@ -531,19 +582,30 @@ fun NewSampleScreen(
                 ) {
                     Button(
                         onClick = { showTestPickerDialog = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier.weight(1f).height(48.dp).testTag("select_tests_button")
                     ) {
                         Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Select Tests (${selectedTests.size})")
+                        Text(
+                            text = "Select Tests (${selectedTests.size})",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = { showCustomTestDialog = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier.height(48.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Custom Test")
+                        Text(
+                            text = "Custom Test",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -656,6 +718,83 @@ fun NewSampleScreen(
                     )
                 }
 
+                val showPercentModeToggle = selectedDoctor != null &&
+                    !selectedDoctor!!.selfDirect &&
+                    selectedDoctor!!.commissionType != CommissionType.FIXED &&
+                    selectedDoctor!!.commissionValue > 0.0
+                if (showPercentModeToggle) {
+                    val commPctLabel = if (selectedDoctor!!.commissionValue % 1.0 == 0.0) {
+                        "${selectedDoctor!!.commissionValue.toInt()}%"
+                    } else {
+                        "${selectedDoctor!!.commissionValue}%"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Commission Formula ($commPctLabel)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = commissionModeForSample == CommissionType.PERCENTAGE,
+                                onClick = {
+                                    commissionModeForSample = CommissionType.PERCENTAGE
+                                    commissionAutoSync = true
+                                },
+                                label = { Text("Direct $commPctLabel (Total)") },
+                                modifier = Modifier.testTag("comm_mode_direct")
+                            )
+                            FilterChip(
+                                selected = commissionModeForSample == CommissionType.AFTER_B2B_PERCENTAGE,
+                                onClick = {
+                                    commissionModeForSample = CommissionType.AFTER_B2B_PERCENTAGE
+                                    commissionAutoSync = true
+                                },
+                                label = { Text("After B2B Minus ($commPctLabel)") },
+                                modifier = Modifier.testTag("comm_mode_after_b2b")
+                            )
+                        }
+                        if (commissionModeForSample == CommissionType.AFTER_B2B_PERCENTAGE) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = b2bCostText,
+                                    onValueChange = { raw ->
+                                        b2bAutoSync = false
+                                        b2bCostText = filterDecimalInput(raw)
+                                        commissionAutoSync = true
+                                    },
+                                    label = { Text("B2B Cost Deducted (₹)") },
+                                    prefix = { Text("₹") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("sample_b2b_cost_input")
+                                )
+                                if (!b2bAutoSync) {
+                                    TextButton(onClick = {
+                                        b2bAutoSync = true
+                                        commissionAutoSync = true
+                                    }) {
+                                        Text("Auto B2B")
+                                    }
+                                }
+                            }
+                            val marginBase = (netPayable - totalB2bCost).coerceAtLeast(0.0)
+                            Text(
+                                text = "Margin Base: ${FormatUtils.formatInr(netPayable)} − B2B ${FormatUtils.formatInr(totalB2bCost)} = ${FormatUtils.formatInr(marginBase)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -665,7 +804,7 @@ fun NewSampleScreen(
                         value = doctorCommissionText,
                         onValueChange = {
                             commissionAutoSync = false
-                            doctorCommissionText = it.filter { c -> c.isDigit() || c == '.' }
+                            doctorCommissionText = filterDecimalInput(it)
                         },
                         label = { Text("Doctor Commission (₹)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -864,6 +1003,10 @@ fun NewSampleScreen(
             onDismiss = { showDoctorPickerDialog = false },
             onSelect = {
                 selectedDoctor = it
+                syncedDoctorIdForMode = it.id
+                if (it.commissionType != CommissionType.FIXED) {
+                    commissionModeForSample = it.commissionType
+                }
                 commissionAutoSync = true
                 showDoctorPickerDialog = false
             },
@@ -880,6 +1023,10 @@ fun NewSampleScreen(
             onSave = { doc ->
                 onAddDoctor(doc) { saved ->
                     selectedDoctor = saved
+                    syncedDoctorIdForMode = saved.id
+                    if (saved.commissionType != CommissionType.FIXED) {
+                        commissionModeForSample = saved.commissionType
+                    }
                     commissionAutoSync = true
                 }
                 showAddDoctorDialog = false
@@ -1041,12 +1188,19 @@ private fun SearchableDoctorDialog(
                                         fontWeight = FontWeight.Bold
                                     )
                                     if (!doc.selfDirect && doc.commissionValue > 0) {
+                                        val rateText = when (doc.commissionType) {
+                                            CommissionType.PERCENTAGE -> {
+                                                val v = if (doc.commissionValue % 1.0 == 0.0) "${doc.commissionValue.toInt()}%" else "${doc.commissionValue}%"
+                                                "$v Direct"
+                                            }
+                                            CommissionType.AFTER_B2B_PERCENTAGE -> {
+                                                val v = if (doc.commissionValue % 1.0 == 0.0) "${doc.commissionValue.toInt()}%" else "${doc.commissionValue}%"
+                                                "$v (-B2B)"
+                                            }
+                                            CommissionType.FIXED -> FormatUtils.formatInr(doc.commissionValue)
+                                        }
                                         Text(
-                                            text = if (doc.commissionType == CommissionType.PERCENTAGE) {
-                                                "${doc.commissionValue.toInt()}%"
-                                            } else {
-                                                FormatUtils.formatInr(doc.commissionValue)
-                                            },
+                                            text = rateText,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = IndigoInfo,
                                             fontWeight = FontWeight.Bold

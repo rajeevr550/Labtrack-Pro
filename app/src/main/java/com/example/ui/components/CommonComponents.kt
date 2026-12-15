@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,13 +60,17 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.CenterSettings
 import com.example.data.model.CommissionType
 import com.example.data.model.DoctorItem
+import com.example.data.model.DoctorPaymentRecord
 import com.example.data.model.PartnerLabItem
 import com.example.data.model.PaymentMode
 import com.example.data.model.SampleRecord
 import com.example.data.model.SampleType
+import com.example.data.model.StatementCommissionFilter
 import com.example.data.model.TestCatalogItem
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.FormatUtils
+import androidx.compose.material3.ButtonDefaults
 
 @Composable
 fun StatusPill(
@@ -186,6 +192,7 @@ fun KpiMetricCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickDoctorDialog(
     initialDoctor: DoctorItem? = null,
@@ -259,12 +266,15 @@ fun QuickDoctorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     CommissionType.entries.forEach { type ->
                         FilterChip(
                             selected = commissionType == type,
                             onClick = { commissionType = type },
-                            label = { Text(type.label) }
+                            label = { Text(type.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -273,12 +283,24 @@ fun QuickDoctorDialog(
                     onValueChange = { commissionText = it.filter { c -> c.isDigit() || c == '.' } },
                     label = {
                         Text(
-                            if (commissionType == CommissionType.PERCENTAGE) "Commission (%)"
-                            else "Fixed Commission (₹ per case)"
+                            when (commissionType) {
+                                CommissionType.PERCENTAGE -> "Direct Commission (%)"
+                                CommissionType.AFTER_B2B_PERCENTAGE -> "Commission (% after B2B minus)"
+                                CommissionType.FIXED -> "Fixed Commission (₹ per case)"
+                            }
                         )
                     },
                     placeholder = {
-                        Text(if (commissionType == CommissionType.PERCENTAGE) "e.g., 20" else "e.g., 100")
+                        Text(if (commissionType == CommissionType.FIXED) "e.g., 100" else "e.g., 50")
+                    },
+                    supportingText = {
+                        Text(
+                            when (commissionType) {
+                                CommissionType.PERCENTAGE -> "Calculated directly on Net Bill amount"
+                                CommissionType.AFTER_B2B_PERCENTAGE -> "Calculated as: (Total/Net Amount − B2B Cost) × %"
+                                CommissionType.FIXED -> "Fixed ₹ per referred patient"
+                            }
+                        )
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
@@ -291,7 +313,7 @@ fun QuickDoctorDialog(
                 onClick = {
                     if (name.isNotBlank()) {
                         val rawComm = commissionText.toDoubleOrNull() ?: 0.0
-                        val clampedComm = if (commissionType == CommissionType.PERCENTAGE) {
+                        val clampedComm = if (commissionType != CommissionType.FIXED) {
                             rawComm.coerceIn(0.0, 100.0)
                         } else {
                             rawComm.coerceIn(0.0, 100000.0)
@@ -593,6 +615,212 @@ fun CollectDueDialog(
     )
 }
 
+@Composable
+fun ManualDoctorPaymentDialog(
+    doctor: DoctorItem,
+    pendingAmount: Double,
+    paidSoFar: Double,
+    onDismiss: () -> Unit,
+    onConfirmPay: (amount: Double, mode: PaymentMode, notes: String) -> Unit
+) {
+    val initialText = remember(doctor.id, pendingAmount) {
+        if (pendingAmount > 0.0) {
+            if (pendingAmount % 1.0 == 0.0) pendingAmount.toInt().toString()
+            else pendingAmount.toString()
+        } else {
+            ""
+        }
+    }
+    var amountText by remember(doctor.id) { mutableStateOf(initialText) }
+    var selectedMode by remember { mutableStateOf(PaymentMode.CASH) }
+    var notes by remember { mutableStateOf("") }
+
+    val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
+    val isValidAmount = parsedAmount > 0.0 && parsedAmount <= 1_000_000.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Doctor Payment / Payout",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = doctor.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Paid So Far: ${FormatUtils.formatInr(paidSoFar)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EmeraldSuccess,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (pendingAmount > 0.0) {
+                        Text(
+                            text = "Pending: ${FormatUtils.formatInr(pendingAmount)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { input ->
+                        val filtered = input.filter { ch -> ch.isDigit() || ch == '.' }
+                        if (filtered.count { it == '.' } <= 1) {
+                            amountText = filtered
+                        }
+                    },
+                    label = { Text("Payment Amount (₹) *") },
+                    placeholder = { Text("Enter manual amount e.g. 500") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_doctor_pay_amount_input")
+                )
+
+                if (pendingAmount > 0.0) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = parsedAmount == pendingAmount,
+                            onClick = {
+                                amountText = if (pendingAmount % 1.0 == 0.0) {
+                                    pendingAmount.toInt().toString()
+                                } else {
+                                    pendingAmount.toString()
+                                }
+                            },
+                            label = { Text("Full (${FormatUtils.formatInr(pendingAmount)})") }
+                        )
+                        val half = kotlin.math.round((pendingAmount / 2.0) * 100.0) / 100.0
+                        if (half >= 1.0) {
+                            FilterChip(
+                                selected = parsedAmount == half,
+                                onClick = {
+                                    amountText = if (half % 1.0 == 0.0) {
+                                        half.toInt().toString()
+                                    } else {
+                                        half.toString()
+                                    }
+                                },
+                                label = { Text("Half (${FormatUtils.formatInr(half)})") }
+                            )
+                        }
+                    }
+                }
+
+                Text("Payment Mode", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(PaymentMode.CASH, PaymentMode.UPI, PaymentMode.CARD).forEach { mode ->
+                        FilterChip(
+                            selected = selectedMode == mode,
+                            onClick = { selectedMode = mode },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it.take(300) },
+                    label = { Text("Note / Remark (Optional)") },
+                    placeholder = { Text("e.g., Advance / Part payment / Settlement") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_doctor_pay_notes_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isValidAmount) {
+                        onConfirmPay(parsedAmount, selectedMode, notes.trim())
+                    }
+                },
+                enabled = isValidAmount,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                modifier = Modifier.testTag("confirm_manual_doctor_pay_button")
+            ) {
+                Text("Record Payment")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ChangeSampleIdDialog(
+    sample: SampleRecord,
+    onDismiss: () -> Unit,
+    onConfirmChange: (String) -> Unit
+) {
+    var newId by remember(sample.id, sample.sampleId) { mutableStateOf(sample.sampleId) }
+    val trimmed = newId.trim()
+    val isValid = trimmed.isNotBlank() && trimmed.length <= 60
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change Sample ID") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Patient: ${sample.patientName}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = newId,
+                    onValueChange = { newId = it.take(60) },
+                    label = { Text("Sample ID / Barcode *") },
+                    placeholder = { Text("e.g., SMP-2026-005 or LAB-101") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_sample_id_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isValid) {
+                        onConfirmChange(trimmed)
+                    }
+                },
+                enabled = isValid,
+                modifier = Modifier.testTag("confirm_change_sample_id_button")
+            ) {
+                Text("Update ID")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 fun openWhatsAppNotification(
     context: Context,
     sample: SampleRecord,
@@ -617,7 +845,8 @@ fun printReceiptWithAndroidPrint(
     context: Context,
     sample: SampleRecord,
     center: CenterSettings,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    hideTestPrices: Boolean = false
 ) {
     try {
         val webView = WebView(context)
@@ -639,16 +868,22 @@ fun printReceiptWithAndroidPrint(
                 )
             }
         }
-        val html = FormatUtils.buildReceiptHtml(sample, center)
+        val html = FormatUtils.buildReceiptHtml(sample, center, hideTestPrices = hideTestPrices)
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     } catch (e: Exception) {
         onError("Unable to open print preview: ${e.message}")
     }
 }
 
-fun shareReceiptText(context: Context, sample: SampleRecord, center: CenterSettings) {
+fun shareReceiptText(
+    context: Context,
+    sample: SampleRecord,
+    center: CenterSettings,
+    hideTestPrices: Boolean = false
+) {
     val testsLines = sample.selectedTests.joinToString("\n") {
-        "• ${it.name}: ${FormatUtils.formatInr(it.mrpRate)}"
+        if (hideTestPrices) "• ${it.name}"
+        else "• ${it.name}: ${FormatUtils.formatInr(it.mrpRate)}"
     }
     val text = buildString {
         appendLine("*${center.centerName}*")
@@ -669,7 +904,6 @@ fun shareReceiptText(context: Context, sample: SampleRecord, center: CenterSetti
         appendLine("Net Payable: ${FormatUtils.formatInr(sample.netPayable)}")
         appendLine("Paid (${sample.paymentMode.label}): ${FormatUtils.formatInr(sample.paidAmount)}")
         appendLine("Balance Due: ${FormatUtils.formatInr(sample.balanceDue)}")
-        appendLine("Expected Report: ${center.defaultDeliveryWindow}")
     }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -686,7 +920,9 @@ fun openDoctorWhatsAppStatement(
     samples: List<SampleRecord>,
     periodLabel: String,
     statusFilterLabel: String,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    manualPayments: List<DoctorPaymentRecord> = emptyList(),
+    statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
 ) {
     val digits = doctor.phone.filter { it.isDigit() }
     if (digits.length < 10) {
@@ -698,7 +934,9 @@ fun openDoctorWhatsAppStatement(
         center = center,
         samples = samples,
         periodLabel = periodLabel,
-        statusFilterLabel = statusFilterLabel
+        statusFilterLabel = statusFilterLabel,
+        manualPayments = manualPayments,
+        statusFilter = statusFilter
     )
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
     try {
@@ -715,7 +953,9 @@ fun printDoctorStatementWithAndroidPrint(
     samples: List<SampleRecord>,
     periodLabel: String,
     statusFilterLabel: String,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    manualPayments: List<DoctorPaymentRecord> = emptyList(),
+    statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
 ) {
     try {
         val webView = WebView(context)
@@ -743,7 +983,9 @@ fun printDoctorStatementWithAndroidPrint(
             center = center,
             samples = samples,
             periodLabel = periodLabel,
-            statusFilterLabel = statusFilterLabel
+            statusFilterLabel = statusFilterLabel,
+            manualPayments = manualPayments,
+            statusFilter = statusFilter
         )
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     } catch (e: Exception) {
@@ -757,14 +999,18 @@ fun shareDoctorStatementText(
     center: CenterSettings,
     samples: List<SampleRecord>,
     periodLabel: String,
-    statusFilterLabel: String
+    statusFilterLabel: String,
+    manualPayments: List<DoctorPaymentRecord> = emptyList(),
+    statusFilter: StatementCommissionFilter = StatementCommissionFilter.ALL
 ) {
     val text = FormatUtils.buildDoctorStatementText(
         doctor = doctor,
         center = center,
         samples = samples,
         periodLabel = periodLabel,
-        statusFilterLabel = statusFilterLabel
+        statusFilterLabel = statusFilterLabel,
+        manualPayments = manualPayments,
+        statusFilter = statusFilter
     )
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
@@ -60,18 +61,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CenterSettings
+import com.example.data.model.CommissionBalanceCalculator
 import com.example.data.model.CommissionStatus
 import com.example.data.model.CommissionType
 import com.example.data.model.DoctorItem
+import com.example.data.model.DoctorPaymentRecord
+import com.example.data.model.PaymentMode
 import com.example.data.model.SampleRecord
 import com.example.data.model.StatementCommissionFilter
 import com.example.data.model.StatementPeriodFilter
+import com.example.ui.components.ManualDoctorPaymentDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.openDoctorWhatsAppStatement
 import com.example.ui.components.printDoctorStatementWithAndroidPrint
 import com.example.ui.components.shareDoctorStatementText
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.AmberWarningBg
+import com.example.ui.theme.ClinicalTeal
+import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.EmeraldSuccessBg
 import com.example.ui.theme.JetBrainsMono
@@ -84,8 +91,11 @@ fun DoctorStatementScreen(
     doctor: DoctorItem,
     center: CenterSettings,
     doctorSamples: List<SampleRecord>,
+    doctorPayments: List<DoctorPaymentRecord> = emptyList(),
     onToggleCaseCommission: (SampleRecord) -> Unit,
-    onSettlePendingCases: (List<SampleRecord>) -> Unit,
+    onSettlePendingCases: (List<SampleRecord>, Double) -> Unit,
+    onRecordManualPayment: (Double, PaymentMode, String) -> Unit = { _, _, _ -> },
+    onDeleteManualPayment: (DoctorPaymentRecord) -> Unit = {},
     onDismiss: () -> Unit,
     onError: (String) -> Unit
 ) {
@@ -96,6 +106,8 @@ fun DoctorStatementScreen(
     var periodFilter by remember { mutableStateOf(StatementPeriodFilter.THIS_MONTH) }
     var statusFilter by remember { mutableStateOf(StatementCommissionFilter.ALL) }
     var showSettleConfirm by remember { mutableStateOf(false) }
+    var showManualPayDialog by remember { mutableStateOf(false) }
+    var deletePaymentTarget by remember { mutableStateOf<DoctorPaymentRecord?>(null) }
 
     val now = remember { System.currentTimeMillis() }
 
@@ -131,17 +143,28 @@ fun DoctorStatementScreen(
         }.sortedByDescending { it.collectedAtMillis }
     }
 
+    val filteredPayments = remember(doctorPayments, periodFilter, now) {
+        doctorPayments.filter { payment ->
+            when (periodFilter) {
+                StatementPeriodFilter.THIS_MONTH -> FormatUtils.isSameMonth(payment.paidAtMillis, now)
+                StatementPeriodFilter.LAST_MONTH -> FormatUtils.isLastMonth(payment.paidAtMillis, now)
+                StatementPeriodFilter.TODAY -> FormatUtils.isSameDay(payment.paidAtMillis, now)
+                StatementPeriodFilter.ALL_TIME -> true
+            }
+        }.sortedByDescending { it.paidAtMillis }
+    }
+
     val totalBilling = remember(filteredSamples) { filteredSamples.sumOf { it.netPayable } }
     val totalCommission = remember(filteredSamples) { filteredSamples.sumOf { it.doctorCommission } }
-    val paidCommission = remember(filteredSamples) {
-        filteredSamples.filter { it.commissionStatus == CommissionStatus.PAID }
-            .sumOf { it.doctorCommission }
-    }
     val pendingCases = remember(filteredSamples) {
         filteredSamples.filter { it.commissionStatus == CommissionStatus.UNPAID && it.doctorCommission > 0.0 }
     }
-    val pendingCommission = remember(pendingCases) {
-        pendingCases.sumOf { it.doctorCommission }
+    val (paidCommission, pendingCommission) = remember(filteredSamples, filteredPayments, statusFilter) {
+        CommissionBalanceCalculator.computeStatementTotals(
+            filteredSamples = filteredSamples,
+            filteredPayments = filteredPayments,
+            statusFilter = statusFilter
+        )
     }
 
     val hasWhatsAppPhone = remember(doctor.phone) {
@@ -149,16 +172,15 @@ fun DoctorStatementScreen(
     }
 
     val rateLabel = remember(doctor) {
+        val pct = if (doctor.commissionValue % 1.0 == 0.0) {
+            doctor.commissionValue.toInt().toString()
+        } else {
+            doctor.commissionValue.toString()
+        }
         when {
             doctor.selfDirect || doctor.commissionValue <= 0.0 -> "No Commission"
-            doctor.commissionType == CommissionType.PERCENTAGE -> {
-                val pct = if (doctor.commissionValue % 1.0 == 0.0) {
-                    doctor.commissionValue.toInt().toString()
-                } else {
-                    doctor.commissionValue.toString()
-                }
-                "$pct% of Net Bill"
-            }
+            doctor.commissionType == CommissionType.PERCENTAGE -> "$pct% Direct (Net Bill)"
+            doctor.commissionType == CommissionType.AFTER_B2B_PERCENTAGE -> "$pct% (After B2B Minus)"
             else -> "${FormatUtils.formatInr(doctor.commissionValue)} / case"
         }
     }
@@ -203,7 +225,9 @@ fun DoctorStatementScreen(
                                     center = center,
                                     samples = filteredSamples,
                                     periodLabel = periodLabel,
-                                    statusFilterLabel = statusFilter.label
+                                    statusFilterLabel = statusFilter.label,
+                                    manualPayments = filteredPayments,
+                                    statusFilter = statusFilter
                                 )
                             },
                             modifier = Modifier.testTag("share_statement_icon_button")
@@ -245,7 +269,9 @@ fun DoctorStatementScreen(
                                             samples = filteredSamples,
                                             periodLabel = periodLabel,
                                             statusFilterLabel = statusFilter.label,
-                                            onError = onError
+                                            onError = onError,
+                                            manualPayments = filteredPayments,
+                                            statusFilter = statusFilter
                                         )
                                     } else {
                                         shareDoctorStatementText(
@@ -254,7 +280,9 @@ fun DoctorStatementScreen(
                                             center = center,
                                             samples = filteredSamples,
                                             periodLabel = periodLabel,
-                                            statusFilterLabel = statusFilter.label
+                                            statusFilterLabel = statusFilter.label,
+                                            manualPayments = filteredPayments,
+                                            statusFilter = statusFilter
                                         )
                                     }
                                 },
@@ -286,7 +314,9 @@ fun DoctorStatementScreen(
                                         samples = filteredSamples,
                                         periodLabel = periodLabel,
                                         statusFilterLabel = statusFilter.label,
-                                        onError = onError
+                                        onError = onError,
+                                        manualPayments = filteredPayments,
+                                        statusFilter = statusFilter
                                     )
                                 },
                                 contentPadding = PaddingValues(horizontal = 12.dp),
@@ -559,6 +589,64 @@ fun DoctorStatementScreen(
                             }
                         }
 
+                        if (filteredPayments.isNotEmpty()) {
+                            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+                            Text(
+                                text = "MANUAL PAYMENTS RECORDED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF0B646A),
+                                fontWeight = FontWeight.Bold
+                            )
+                            filteredPayments.forEachIndexed { pIdx, payment ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${FormatUtils.formatDateOnly(payment.paidAtMillis)} • ${payment.paymentMode.label}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF0F172A),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        if (payment.notes.isNotBlank()) {
+                                            Text(
+                                                text = payment.notes,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF64748B)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = FormatUtils.formatInr(payment.amount),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                            color = EmeraldSuccess,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(
+                                            onClick = { deletePaymentTarget = payment },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Remove payment entry",
+                                                tint = CrimsonAlert,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (pIdx < filteredPayments.lastIndex) {
+                                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                                }
+                            }
+                        }
+
                         HorizontalDivider(color = Color(0xFF0F172A), thickness = 1.dp)
 
                         Row(
@@ -598,20 +686,47 @@ fun DoctorStatementScreen(
                     }
                 }
 
-                if (pendingCases.isNotEmpty()) {
-                    Button(
-                        onClick = { showSettleConfirm = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                if (!doctor.selfDirect || pendingCommission > 0.0) {
+                    Row(
                         modifier = Modifier
                             .padding(horizontal = 16.dp, vertical = 14.dp)
                             .widthIn(max = 560.dp)
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("statement_settle_pending_button")
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Settle Pending (${FormatUtils.formatInr(pendingCommission)})")
+                        if (!doctor.selfDirect) {
+                            OutlinedButton(
+                                onClick = { showManualPayDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ClinicalTeal),
+                                border = BorderStroke(1.dp, ClinicalTeal.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("statement_manual_pay_button")
+                            ) {
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Manual Pay", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (pendingCommission > 0.0) {
+                            Button(
+                                onClick = { showSettleConfirm = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .height(48.dp)
+                                    .testTag("statement_settle_pending_button")
+                            ) {
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Settle (${FormatUtils.formatInr(pendingCommission)})",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 } else {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -626,14 +741,14 @@ fun DoctorStatementScreen(
             title = { Text("Settle Statement Commission?") },
             text = {
                 Text(
-                    "Mark ${pendingCases.size} pending referral case(s) totaling " +
-                        "${FormatUtils.formatInr(pendingCommission)} for ${doctor.name} ($periodLabel) as PAID?"
+                    "Settle pending balance (${FormatUtils.formatInr(pendingCommission)}) " +
+                        "for ${doctor.name} ($periodLabel) as PAID?"
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onSettlePendingCases(pendingCases)
+                        onSettlePendingCases(pendingCases, pendingCommission)
                         showSettleConfirm = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess)
@@ -643,6 +758,46 @@ fun DoctorStatementScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSettleConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showManualPayDialog) {
+        ManualDoctorPaymentDialog(
+            doctor = doctor,
+            pendingAmount = pendingCommission,
+            paidSoFar = paidCommission,
+            onDismiss = { showManualPayDialog = false },
+            onConfirmPay = { amount, mode, notes ->
+                onRecordManualPayment(amount, mode, notes)
+                showManualPayDialog = false
+            }
+        )
+    }
+
+    deletePaymentTarget?.let { payment ->
+        AlertDialog(
+            onDismissRequest = { deletePaymentTarget = null },
+            title = { Text("Delete Payment Entry?") },
+            text = {
+                Text(
+                    "Remove ${FormatUtils.formatInr(payment.amount)} (${payment.paymentMode.label}) " +
+                        "recorded on ${FormatUtils.formatDateOnly(payment.paidAtMillis)}?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteManualPayment(payment)
+                        deletePaymentTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletePaymentTarget = null }) { Text("Cancel") }
             }
         )
     }

@@ -72,7 +72,7 @@
         "specialty": { "type": "string" },
         "phone": { "type": "string" },
         "selfDirect": { "type": "boolean" },
-        "commissionType": { "type": "string", "enum": ["PERCENTAGE", "FIXED"] },
+        "commissionType": { "type": "string", "enum": ["PERCENTAGE", "AFTER_B2B_PERCENTAGE", "FIXED"] },
         "commissionValue": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -140,6 +140,29 @@
         "netPayable", "paidAmount", "balanceDue", "paymentMode", "reportStatus",
         "notes", "createdByUid", "createdAt", "updatedAt"
       ]
+    },
+    "DoctorPayment": {
+      "title": "DoctorPayment",
+      "description": "Manual payout or settlement payment recorded for a referring doctor",
+      "type": "object",
+      "properties": {
+        "centerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "doctorId": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Card"] },
+        "paidAtMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "centerId", "memberUids", "doctorId", "doctorName",
+        "amount", "paymentMode", "paidAtMillis", "notes",
+        "createdByUid", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -162,6 +185,10 @@
     "/centers/{centerId}/doctors/{doctorId}": {
       "schema": { "$ref": "#/entities/Doctor" },
       "description": "Referring doctors and commission configuration"
+    },
+    "/centers/{centerId}/doctor_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/DoctorPayment" },
+      "description": "Manual payments recorded for doctors"
     },
     "/centers/{centerId}/partner_labs/{labId}": {
       "schema": { "$ref": "#/entities/PartnerLab" },

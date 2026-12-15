@@ -87,8 +87,10 @@ import com.example.data.model.DoctorItem
 import com.example.data.model.DoctorReferralSummary
 import com.example.data.model.LabForwardSummary
 import com.example.data.model.PartnerLabItem
+import com.example.data.model.PaymentMode
 import com.example.data.model.TestCatalogItem
 import com.example.data.repository.CsvExportScope
+import com.example.ui.components.ManualDoctorPaymentDialog
 import com.example.ui.components.QuickDoctorDialog
 import com.example.ui.components.QuickPartnerLabDialog
 import com.example.ui.components.QuickTestDialog
@@ -131,6 +133,7 @@ fun MastersSettingsScreen(
     onSaveDoctor: (DoctorItem) -> Unit,
     onDeleteDoctor: (DoctorItem) -> Unit,
     onSettleDoctorCommission: (DoctorItem) -> Unit,
+    onManualPayDoctor: (DoctorItem, Double, PaymentMode, String) -> Unit,
     onOpenDoctorStatement: (DoctorItem) -> Unit,
     onSaveLab: (PartnerLabItem) -> Unit,
     onDeleteLab: (PartnerLabItem) -> Unit,
@@ -205,6 +208,7 @@ fun MastersSettingsScreen(
                     onEditClick = { editingDoctor = it },
                     onDeleteClick = onDeleteDoctor,
                     onSettleCommission = onSettleDoctorCommission,
+                    onManualPayDoctor = onManualPayDoctor,
                     onOpenStatement = onOpenDoctorStatement
                 )
                 2 -> LabsMasterTab(
@@ -403,9 +407,11 @@ private fun DoctorsMasterTab(
     onEditClick: (DoctorItem) -> Unit,
     onDeleteClick: (DoctorItem) -> Unit,
     onSettleCommission: (DoctorItem) -> Unit,
+    onManualPayDoctor: (DoctorItem, Double, PaymentMode, String) -> Unit,
     onOpenStatement: (DoctorItem) -> Unit
 ) {
     var settleTarget by remember { mutableStateOf<DoctorReferralSummary?>(null) }
+    var manualPayTarget by remember { mutableStateOf<DoctorReferralSummary?>(null) }
 
     val totalPendingAll = remember(summaries) { summaries.sumOf { it.commissionPending } }
     val totalPaidAll = remember(summaries) { summaries.sumOf { it.commissionPaid } }
@@ -479,12 +485,11 @@ private fun DoctorsMasterTab(
 
         items(summaries, key = { it.doctor.id }) { summary ->
             val doc = summary.doctor
-            val rateLabel = if (doc.selfDirect || doc.commissionValue <= 0.0) {
-                "No Commission"
-            } else if (doc.commissionType == CommissionType.PERCENTAGE) {
-                "${doc.commissionValue.toInt()}% Comm"
-            } else {
-                "${FormatUtils.formatInr(doc.commissionValue)}/case"
+            val rateLabel = when {
+                doc.selfDirect || doc.commissionValue <= 0.0 -> "No Commission"
+                doc.commissionType == CommissionType.PERCENTAGE -> "${doc.commissionValue.toInt()}% Direct"
+                doc.commissionType == CommissionType.AFTER_B2B_PERCENTAGE -> "${doc.commissionValue.toInt()}% (-B2B)"
+                else -> "${FormatUtils.formatInr(doc.commissionValue)}/case"
             }
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -553,12 +558,14 @@ private fun DoctorsMasterTab(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (summary.totalCommissionEarned > 0.0) {
+                        if (summary.totalCommissionEarned > 0.0 || summary.commissionPaid > 0.0) {
                             StatusPill(
                                 text = "Paid ${FormatUtils.formatInr(summary.commissionPaid)}",
                                 containerColor = EmeraldSuccessBg,
                                 contentColor = EmeraldSuccess
                             )
+                        }
+                        if (summary.totalCommissionEarned > 0.0) {
                             StatusPill(
                                 text = "Pending ${FormatUtils.formatInr(summary.commissionPending)}",
                                 containerColor = if (summary.commissionPending > 0.0) AmberWarningBg else EmeraldSuccessBg,
@@ -589,6 +596,25 @@ private fun DoctorsMasterTab(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Statement")
                             }
+                            if (!doc.selfDirect) {
+                                OutlinedButton(
+                                    onClick = { manualPayTarget = summary },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClinicalTeal),
+                                    border = BorderStroke(1.dp, ClinicalTeal.copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .testTag("manual_pay_doc_${doc.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Payments,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Manual Pay")
+                                }
+                            }
                             if (summary.commissionPending > 0.0) {
                                 Button(
                                     onClick = { settleTarget = summary },
@@ -616,7 +642,7 @@ private fun DoctorsMasterTab(
             title = { Text("Settle Doctor Commission?") },
             text = {
                 Text(
-                    "Mark all pending commissions (${FormatUtils.formatInr(target.commissionPending)}) " +
+                    "Mark remaining pending balance (${FormatUtils.formatInr(target.commissionPending)}) " +
                         "for ${target.doctor.name} as PAID?"
                 )
             },
@@ -633,6 +659,19 @@ private fun DoctorsMasterTab(
             },
             dismissButton = {
                 TextButton(onClick = { settleTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    manualPayTarget?.let { target ->
+        ManualDoctorPaymentDialog(
+            doctor = target.doctor,
+            pendingAmount = target.commissionPending,
+            paidSoFar = target.commissionPaid,
+            onDismiss = { manualPayTarget = null },
+            onConfirmPay = { amount, mode, notes ->
+                onManualPayDoctor(target.doctor, amount, mode, notes)
+                manualPayTarget = null
             }
         )
     }

@@ -383,6 +383,7 @@ fun LabTrackApp(
     val filteredSamples by viewModel.filteredSamples.collectAsStateWithLifecycle()
     val tests by viewModel.tests.collectAsStateWithLifecycle()
     val doctors by viewModel.doctors.collectAsStateWithLifecycle()
+    val doctorPayments by viewModel.doctorPayments.collectAsStateWithLifecycle()
     val partnerLabs by viewModel.partnerLabs.collectAsStateWithLifecycle()
     val centerSettings by viewModel.centerSettings.collectAsStateWithLifecycle()
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
@@ -611,6 +612,7 @@ fun LabTrackApp(
                                     launchSingleTop = true
                                 }
                             },
+                            onChangeSampleId = viewModel::updateSampleId,
                             onDeleteSample = viewModel::deleteSample,
                             onNewSampleClick = { navigateToRoute(Routes.NEW_ENTRY) },
                             onShowMessage = viewModel::emitMessage
@@ -656,6 +658,9 @@ fun LabTrackApp(
                             onSaveDoctor = { doc -> viewModel.saveDoctor(doc) },
                             onDeleteDoctor = viewModel::deleteDoctor,
                             onSettleDoctorCommission = { doc -> viewModel.settleDoctorCommission(doc) },
+                            onManualPayDoctor = { doc, amount, mode, notes ->
+                                viewModel.recordManualDoctorPayment(doc, amount, mode, notes)
+                            },
                             onOpenDoctorStatement = viewModel::openDoctorStatement,
                             onSaveLab = { lab -> viewModel.savePartnerLab(lab) },
                             onDeleteLab = viewModel::deletePartnerLab,
@@ -688,14 +693,26 @@ fun LabTrackApp(
             val doctorSamples = samples.filter {
                 it.doctorId == currentDoc.id || it.doctorName == currentDoc.name
             }
+            val currentDoctorPayments = doctorPayments.filter {
+                it.doctorId == currentDoc.id || (it.doctorId.isBlank() && it.doctorName == currentDoc.name)
+            }
             DoctorStatementScreen(
                 doctor = currentDoc,
                 center = centerSettings,
                 doctorSamples = doctorSamples,
+                doctorPayments = currentDoctorPayments,
                 onToggleCaseCommission = viewModel::toggleSampleCommissionPaid,
-                onSettlePendingCases = { pendingCases ->
-                    viewModel.settleDoctorCommission(currentDoc, pendingCases)
+                onSettlePendingCases = { pendingCases, pendingAmount ->
+                    viewModel.settleDoctorCommission(
+                        doctor = currentDoc,
+                        targetSamples = pendingCases,
+                        targetPendingAmount = pendingAmount
+                    )
                 },
+                onRecordManualPayment = { amount, mode, notes ->
+                    viewModel.recordManualDoctorPayment(currentDoc, amount, mode, notes)
+                },
+                onDeleteManualPayment = viewModel::deleteDoctorPayment,
                 onDismiss = viewModel::closeDoctorStatement,
                 onError = viewModel::emitMessage
             )

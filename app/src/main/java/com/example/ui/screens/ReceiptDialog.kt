@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -36,10 +39,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -73,6 +81,12 @@ fun ReceiptPreviewDialog(
     onError: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("labtrack_prefs", Context.MODE_PRIVATE)
+    }
+    var hideTestPrices by remember {
+        mutableStateOf(prefs.getBoolean("receipt_hide_test_prices", false))
+    }
 
     BackHandler(onBack = onDismiss)
 
@@ -125,7 +139,14 @@ fun ReceiptPreviewDialog(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { shareReceiptText(context, sample, center) },
+                                onClick = {
+                                    shareReceiptText(
+                                        context = context,
+                                        sample = sample,
+                                        center = center,
+                                        hideTestPrices = hideTestPrices
+                                    )
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -137,7 +158,15 @@ fun ReceiptPreviewDialog(
                                 Text("Share Slip", maxLines = 1, softWrap = false)
                             }
                             Button(
-                                onClick = { printReceiptWithAndroidPrint(context, sample, center, onError) },
+                                onClick = {
+                                    printReceiptWithAndroidPrint(
+                                        context = context,
+                                        sample = sample,
+                                        center = center,
+                                        onError = onError,
+                                        hideTestPrices = hideTestPrices
+                                    )
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 modifier = Modifier
                                     .weight(1.25f)
@@ -161,6 +190,56 @@ fun ReceiptPreviewDialog(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Surface(
+                    modifier = Modifier
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hideTestPrices) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text(
+                                    text = "Hide Individual Test Prices",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Total amounts will still stay visible",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = hideTestPrices,
+                            onCheckedChange = { checked ->
+                                hideTestPrices = checked
+                                prefs.edit().putBoolean("receipt_hide_test_prices", checked).apply()
+                            },
+                            modifier = Modifier.testTag("toggle_hide_test_prices_switch")
+                        )
+                    }
+                }
+
                 // Authentic Thermal / A5 Paper Slip Card
                 Surface(
                     modifier = Modifier
@@ -273,12 +352,14 @@ fun ReceiptPreviewDialog(
                                 color = Color(0xFF0F172A),
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                "Amount",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Bold
-                            )
+                            if (!hideTestPrices) {
+                                Text(
+                                    "Amount",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
 
                         sample.selectedTests.forEach { test ->
@@ -289,16 +370,18 @@ fun ReceiptPreviewDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = test.name,
+                                    text = if (hideTestPrices) "• ${test.name}" else test.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFF0F172A),
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = FormatUtils.formatInr(test.mrpRate),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                                    color = Color(0xFF0F172A)
-                                )
+                                if (!hideTestPrices) {
+                                    Text(
+                                        text = FormatUtils.formatInr(test.mrpRate),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                                        color = Color(0xFF0F172A)
+                                    )
+                                }
                             }
                         }
 
@@ -339,19 +422,11 @@ fun ReceiptPreviewDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "Expected Report Delivery",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF64748B)
-                                )
-                                Text(
-                                    text = center.defaultDeliveryWindow,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFF0F172A),
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            Text(
+                                text = "Report Status",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF64748B)
+                            )
                             if (sample.reportStatus == ReportStatus.DELIVERED) {
                                 StatusPill(
                                     text = "DELIVERED",

@@ -4,10 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.CenterSettings
+import com.example.data.model.CommissionBalanceCalculator
 import com.example.data.model.CommissionStatus
 import com.example.data.model.DashboardMetrics
 import com.example.data.model.DispatchStatus
 import com.example.data.model.DoctorItem
+import com.example.data.model.DoctorPaymentRecord
 import com.example.data.model.DoctorReferralSummary
 import com.example.data.model.LabForwardSummary
 import com.example.data.model.PartnerLabItem
@@ -126,43 +128,57 @@ class LabViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val doctorPayments: StateFlow<List<DoctorPaymentRecord>> = _activeCenterId
+        .filter { it.isNotBlank() }
+        .flatMapLatest { centerId ->
+            repository.observeDoctorPayments(centerId, currentUserId)
+        }
+        .catch { error ->
+            handleStreamError(error, "doctor payments")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
     val suggestedSampleId: StateFlow<String> = samples
         .map { repository.generateNextSampleIdFromList(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), "SMP-2026-001")
 
-    val dashboardMetrics: StateFlow<DashboardMetrics> = samples
-        .map { list ->
-            val now = System.currentTimeMillis()
-            val todaySamples = list.filter { FormatUtils.isSameDay(it.collectedAtMillis, now) }
-            val sentPending = list.count {
-                it.dispatchStatus != DispatchStatus.REPORT_RECEIVED && it.reportStatus == ReportStatus.UNDELIVERED
-            }
-            val readyUndelivered = list.count {
-                it.reportStatus == ReportStatus.UNDELIVERED &&
-                    (it.dispatchStatus == DispatchStatus.REPORT_RECEIVED ||
-                        it.partnerLabName.contains("In-House", ignoreCase = true))
-            }
-            val deliveredToday = list.count { sample ->
-                sample.reportStatus == ReportStatus.DELIVERED &&
-                    FormatUtils.isSameDay(sample.reportDeliveredAtMillis ?: sample.collectedAtMillis, now)
-            }
-            val revenueToday = todaySamples.sumOf { it.paidAmount }
-            val pendingDues = list.sumOf { it.balanceDue }
-            val pendingCommission = list
-                .filter { it.commissionStatus == CommissionStatus.UNPAID }
-                .sumOf { it.doctorCommission }
-
-            DashboardMetrics(
-                totalSamplesToday = todaySamples.size,
-                sentToLabsPending = sentPending,
-                reportsReadyUndelivered = readyUndelivered,
-                reportsDeliveredToday = deliveredToday,
-                collectionRevenueToday = revenueToday,
-                pendingDuesTotal = pendingDues,
-                pendingDoctorCommission = pendingCommission
-            )
+    val dashboardMetrics: StateFlow<DashboardMetrics> = combine(
+        doctors,
+        samples,
+        doctorPayments
+    ) { docs, list, payments ->
+        val now = System.currentTimeMillis()
+        val todaySamples = list.filter { FormatUtils.isSameDay(it.collectedAtMillis, now) }
+        val sentPending = list.count {
+            it.dispatchStatus != DispatchStatus.REPORT_RECEIVED && it.reportStatus == ReportStatus.UNDELIVERED
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DashboardMetrics())
+        val readyUndelivered = list.count {
+            it.reportStatus == ReportStatus.UNDELIVERED &&
+                (it.dispatchStatus == DispatchStatus.REPORT_RECEIVED ||
+                    it.partnerLabName.contains("In-House", ignoreCase = true))
+        }
+        val deliveredToday = list.count { sample ->
+            sample.reportStatus == ReportStatus.DELIVERED &&
+                FormatUtils.isSameDay(sample.reportDeliveredAtMillis ?: sample.collectedAtMillis, now)
+        }
+        val revenueToday = todaySamples.sumOf { it.paidAmount }
+        val pendingDues = list.sumOf { it.balanceDue }
+        val pendingCommission = CommissionBalanceCalculator.computeTotalPendingAcrossDoctors(
+            doctors = docs,
+            allSamples = list,
+            allPayments = payments
+        )
+
+        DashboardMetrics(
+            totalSamplesToday = todaySamples.size,
+            sentToLabsPending = sentPending,
+            reportsReadyUndelivered = readyUndelivered,
+            reportsDeliveredToday = deliveredToday,
+            collectionRevenueToday = revenueToday,
+            pendingDuesTotal = pendingDues,
+            pendingDoctorCommission = pendingCommission
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DashboardMetrics())
 
     val filteredSamples: StateFlow<List<SampleRecord>> = combine(
         samples,
@@ -191,22 +207,23 @@ class LabViewModel(
 
     val doctorReferralSummaries: StateFlow<List<DoctorReferralSummary>> = combine(
         doctors,
-        samples
-    ) { docs, sampleList ->
+        samples,
+        doctorPayments
+    ) { docs, sampleList, paymentList ->
         docs.map { doc ->
-            val referred = sampleList.filter { it.doctorId == doc.id || it.doctorName == doc.name }
-            val totalComm = referred.sumOf { it.doctorCommission }
-            val paidComm = referred.filter { it.commissionStatus == CommissionStatus.PAID }
-                .sumOf { it.doctorCommission }
-            val pendingComm = referred.filter { it.commissionStatus == CommissionStatus.UNPAID }
-                .sumOf { it.doctorCommission }
+            val breakdown = CommissionBalanceCalculator.computeDoctorBreakdown(
+                doctor = doc,
+                allSamples = sampleList,
+                allPayments = paymentList
+            )
             DoctorReferralSummary(
                 doctor = doc,
-                referralCount = referred.size,
-                totalRevenue = referred.sumOf { it.netPayable },
-                totalCommissionEarned = totalComm,
-                commissionPaid = paidComm,
-                commissionPending = pendingComm
+                referralCount = breakdown.referralCount,
+                totalRevenue = breakdown.totalRevenue,
+                totalCommissionEarned = breakdown.totalCommissionEarned,
+                commissionPaid = breakdown.commissionPaid,
+                commissionPending = breakdown.commissionPending,
+                manualPaidTotal = breakdown.manualPaid
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -409,6 +426,21 @@ class LabViewModel(
         }
     }
 
+    fun updateSampleId(sample: SampleRecord, newSampleId: String) {
+        val centerId = _activeCenterId.value
+        if (centerId.isBlank()) return
+        viewModelScope.launch {
+            repository.updateSampleId(centerId, sample, newSampleId).fold(
+                onSuccess = { updatedId ->
+                    _uiMessages.emit("Sample ID updated to $updatedId.")
+                },
+                onFailure = { err ->
+                    _uiMessages.emit("Failed to update Sample ID: ${err.localizedMessage}")
+                }
+            )
+        }
+    }
+
     fun collectBalanceDue(sample: SampleRecord, mode: PaymentMode) {
         val centerId = _activeCenterId.value
         if (centerId.isBlank()) return
@@ -438,19 +470,94 @@ class LabViewModel(
 
     fun settleDoctorCommission(
         doctor: DoctorItem,
-        targetSamples: List<SampleRecord>? = null
+        targetSamples: List<SampleRecord>? = null,
+        targetPendingAmount: Double? = null
     ) {
         val centerId = _activeCenterId.value
         if (centerId.isBlank()) return
         viewModelScope.launch {
-            val doctorSamples = targetSamples ?: samples.value.filter {
-                it.doctorId == doctor.id || it.doctorName == doctor.name
+            val docManualPaid = doctorPayments.value
+                .filter { it.doctorId == doctor.id || (it.doctorId.isBlank() && it.doctorName == doctor.name) }
+                .sumOf { it.amount }
+            if (docManualPaid > 0.0) {
+                val remaining = targetPendingAmount ?: CommissionBalanceCalculator.computeDoctorBreakdown(
+                    doctor = doctor,
+                    allSamples = samples.value,
+                    allPayments = doctorPayments.value
+                ).commissionPending
+                if (remaining <= 0.0) {
+                    _uiMessages.emit("No pending balance left for ${doctor.name}.")
+                    return@launch
+                }
+                repository.addDoctorPayment(
+                    centerId = centerId,
+                    memberUids = currentMemberList(),
+                    doctor = doctor,
+                    amount = remaining,
+                    paymentMode = PaymentMode.CASH,
+                    notes = "Remaining balance settlement"
+                ).fold(
+                    onSuccess = {
+                        _uiMessages.emit("Settled ${FormatUtils.formatInr(remaining)} for ${doctor.name}.")
+                    },
+                    onFailure = { err -> _uiMessages.emit("Settlement failed: ${err.localizedMessage}") }
+                )
+            } else {
+                val doctorSamples = targetSamples ?: samples.value.filter {
+                    it.doctorId == doctor.id || it.doctorName == doctor.name
+                }
+                repository.settleDoctorCommissions(centerId, doctorSamples).fold(
+                    onSuccess = { count ->
+                        _uiMessages.emit("Settled commission for $count case(s) of ${doctor.name}.")
+                    },
+                    onFailure = { err -> _uiMessages.emit("Settlement failed: ${err.localizedMessage}") }
+                )
             }
-            repository.settleDoctorCommissions(centerId, doctorSamples).fold(
-                onSuccess = { count ->
-                    _uiMessages.emit("Settled commission for $count case(s) of ${doctor.name}.")
+        }
+    }
+
+    fun recordManualDoctorPayment(
+        doctor: DoctorItem,
+        amount: Double,
+        paymentMode: PaymentMode,
+        notes: String
+    ) {
+        val centerId = _activeCenterId.value
+        if (centerId.isBlank()) return
+        if (amount <= 0.0) {
+            emitMessage("Enter valid payment amount greater than ₹0.")
+            return
+        }
+        viewModelScope.launch {
+            repository.addDoctorPayment(
+                centerId = centerId,
+                memberUids = currentMemberList(),
+                doctor = doctor,
+                amount = amount,
+                paymentMode = paymentMode,
+                notes = notes
+            ).fold(
+                onSuccess = {
+                    _uiMessages.emit("Recorded ${FormatUtils.formatInr(amount)} payment for ${doctor.name}.")
                 },
-                onFailure = { err -> _uiMessages.emit("Settlement failed: ${err.localizedMessage}") }
+                onFailure = { err ->
+                    _uiMessages.emit("Payment failed: ${err.localizedMessage}")
+                }
+            )
+        }
+    }
+
+    fun deleteDoctorPayment(payment: DoctorPaymentRecord) {
+        val centerId = _activeCenterId.value
+        if (centerId.isBlank()) return
+        viewModelScope.launch {
+            repository.deleteDoctorPayment(centerId, payment.id).fold(
+                onSuccess = {
+                    _uiMessages.emit("Removed ${FormatUtils.formatInr(payment.amount)} payment entry.")
+                },
+                onFailure = { err ->
+                    _uiMessages.emit("Delete failed: ${err.localizedMessage}")
+                }
             )
         }
     }
