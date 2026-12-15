@@ -45,12 +45,15 @@ enum class CsvExportScope(val label: String) {
 
 class FirestoreLabRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        auth = Firebase.auth,
+        appContext = context.applicationContext
     )
 
     private fun requireUserId(): String {
@@ -1089,6 +1092,126 @@ class FirestoreLabRepository(
         batch.commit().await()
     }
 
+    /**
+     * One-time idempotent sync that adds the Serum Collection Center Rate List tests and partner labs
+     * to already-initialized centers without deleting or overwriting user-customized items later.
+     */
+    suspend fun syncRateListCatalogIfNeeded(centerId: String) {
+        if (centerId.isBlank()) return
+        val prefs = appContext?.getSharedPreferences("labtrack_prefs", Context.MODE_PRIVATE)
+        val prefKey = "pdf_ratelist_v1_synced_$centerId"
+        if (prefs?.getBoolean(prefKey, false) == true) return
+
+        try {
+            val uid = requireUserId()
+            val centerSnap = db.collection("centers").document(centerId).get().await()
+            if (!centerSnap.exists()) return
+            val centerMembers = (centerSnap.get("memberUids") as? List<*>)
+                ?.mapNotNull { it as? String }
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(uid)
+            if (!centerMembers.contains(uid)) return
+
+            val testsCol = db.collection("centers").document(centerId).collection("tests")
+            val existingTestSnaps = testsCol
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .documents
+            val existingTestsByName = existingTestSnaps.mapNotNull { doc ->
+                val item = doc.toTestCatalogItem() ?: return@mapNotNull null
+                item.name.trim().lowercase() to doc
+            }.toMap()
+
+            val signatureCount = listOf("vitamin d & b12", "bs(r)", "r/e of urine", "mf test", "direct bilirubin")
+                .count { existingTestsByName.containsKey(it) }
+            if (signatureCount >= 4) {
+                prefs?.edit()?.putBoolean(prefKey, true)?.apply()
+                return
+            }
+
+            val batch = db.batch()
+            var writeCount = 0
+
+            defaultTests().forEach { target ->
+                val key = target.name.trim().lowercase()
+                val existingDoc = existingTestsByName[key]
+                if (existingDoc == null) {
+                    batch.set(
+                        testsCol.document(),
+                        mapOf(
+                            "centerId" to centerId,
+                            "memberUids" to centerMembers,
+                            "name" to target.name,
+                            "category" to target.category,
+                            "mrpRate" to target.mrpRate,
+                            "b2bCost" to target.b2bCost,
+                            "defaultSampleType" to target.defaultSampleType,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    writeCount++
+                } else {
+                    val existingRate = (existingDoc.get("mrpRate") as? Number)?.toDouble() ?: -1.0
+                    if (existingRate != target.mrpRate) {
+                        batch.update(
+                            existingDoc.reference,
+                            mapOf(
+                                "mrpRate" to target.mrpRate,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        writeCount++
+                    }
+                }
+            }
+
+            val labsCol = db.collection("centers").document(centerId).collection("partner_labs")
+            val existingLabs = labsCol
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.getString("name")?.trim()?.lowercase() }
+
+            defaultPartnerLabs().forEach { lab ->
+                val targetLower = lab.name.trim().lowercase()
+                val alreadyPresent = existingLabs.any { existingName ->
+                    existingName == targetLower ||
+                        (targetLower.contains("thyrocare") && existingName.contains("thyrocare")) ||
+                        (targetLower.contains("lal path") && existingName.contains("lal path")) ||
+                        (targetLower.contains("serum analysis") && existingName.contains("serum analysis"))
+                }
+                if (!alreadyPresent) {
+                    batch.set(
+                        labsCol.document(),
+                        mapOf(
+                            "centerId" to centerId,
+                            "memberUids" to centerMembers,
+                            "name" to lab.name,
+                            "contactPerson" to lab.contactPerson,
+                            "phone" to lab.phone,
+                            "inHouse" to lab.inHouse,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    writeCount++
+                }
+            }
+
+            if (writeCount > 0) {
+                batch.commit().await()
+            }
+            prefs?.edit()?.putBoolean(prefKey, true)?.apply()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "centers/$centerId/tests")
+        }
+    }
+
     private fun generateInviteCode(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         return (1..6).map { chars[Random.nextInt(chars.length)] }.joinToString("")
@@ -1233,26 +1356,62 @@ class FirestoreLabRepository(
         )
     }
 
-    private fun defaultTests(): List<TestCatalogItem> = listOf(
-        TestCatalogItem(name = "CBC (Complete Blood Count)", category = "Hematology", mrpRate = 350.0, b2bCost = 140.0, defaultSampleType = "EDTA Blood"),
-        TestCatalogItem(name = "Blood Sugar Fasting (FBS)", category = "Biochemistry", mrpRate = 100.0, b2bCost = 35.0, defaultSampleType = "Fluoride"),
-        TestCatalogItem(name = "Blood Sugar PP (PPBS)", category = "Biochemistry", mrpRate = 100.0, b2bCost = 35.0, defaultSampleType = "Fluoride"),
-        TestCatalogItem(name = "Widal Test (Typhoid)", category = "Serology", mrpRate = 250.0, b2bCost = 90.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "LFT (Liver Function Test)", category = "Biochemistry", mrpRate = 650.0, b2bCost = 240.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "KFT (Kidney Function Test)", category = "Biochemistry", mrpRate = 650.0, b2bCost = 240.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "Lipid Profile", category = "Biochemistry", mrpRate = 700.0, b2bCost = 260.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "Thyroid Profile (T3, T4, TSH)", category = "Endocrinology", mrpRate = 550.0, b2bCost = 210.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "Urine Routine & Microscopy", category = "Clinical Pathology", mrpRate = 150.0, b2bCost = 50.0, defaultSampleType = "Urine"),
-        TestCatalogItem(name = "HbA1c (Glycated Hemoglobin)", category = "Biochemistry", mrpRate = 500.0, b2bCost = 200.0, defaultSampleType = "EDTA Blood"),
-        TestCatalogItem(name = "Dengue NS1 & IgM/IgG", category = "Serology", mrpRate = 900.0, b2bCost = 380.0, defaultSampleType = "Serum"),
-        TestCatalogItem(name = "Vitamin D (25-OH)", category = "Endocrinology", mrpRate = 1200.0, b2bCost = 480.0, defaultSampleType = "Serum")
-    )
+    private fun defaultTests(): List<TestCatalogItem> = rateListCatalog()
 
-    private fun defaultPartnerLabs(): List<PartnerLabItem> = listOf(
-        PartnerLabItem(name = "In-House Lab", contactPerson = "Center Technician", inHouse = true),
-        PartnerLabItem(name = "Thyrocare", contactPerson = "Regional Hub"),
-        PartnerLabItem(name = "Dr. Lal PathLabs", contactPerson = "Collection Desk"),
-        PartnerLabItem(name = "Metropolis", contactPerson = "Partner Desk"),
-        PartnerLabItem(name = "Serum Analysis Center", contactPerson = "Processing Unit")
-    )
+    private fun defaultPartnerLabs(): List<PartnerLabItem> = rateListPartnerLabs()
+
+    companion object {
+        fun rateListCatalog(): List<TestCatalogItem> = listOf(
+            TestCatalogItem(name = "CBC", category = "Hematology", mrpRate = 300.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "BS(R)", category = "Biochemistry", mrpRate = 50.0, b2bCost = 0.0, defaultSampleType = "Fluoride"),
+            TestCatalogItem(name = "ABO (Blood Group)", category = "Hematology", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "SGPT", category = "Biochemistry", mrpRate = 150.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "SGOT", category = "Biochemistry", mrpRate = 150.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "ESR", category = "Hematology", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "HIV", category = "Serology", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "HCV", category = "Serology", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "HBsAg", category = "Serology", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "VDRL (RPR)", category = "Serology", mrpRate = 150.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "ASO Titer", category = "Serology", mrpRate = 250.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "RA Factor", category = "Serology", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "T3, T4, TSH", category = "Endocrinology", mrpRate = 600.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "LFT (Liver Function Test)", category = "Biochemistry", mrpRate = 650.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "KFT (Kidney Function Test)", category = "Biochemistry", mrpRate = 700.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Lipid Profile", category = "Biochemistry", mrpRate = 600.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "MP kit (Malaria)", category = "Microbiology", mrpRate = 250.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "Typhoid", category = "Serology", mrpRate = 450.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Dengue", category = "Serology", mrpRate = 900.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Widal Test", category = "Serology", mrpRate = 250.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "CRP", category = "Serology", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Serum Creatinine", category = "Biochemistry", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Blood Urea", category = "Biochemistry", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Uric Acid", category = "Biochemistry", mrpRate = 250.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Cholesterol", category = "Biochemistry", mrpRate = 200.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "C/S (Culture & Sensitivity)", category = "Microbiology", mrpRate = 250.0, b2bCost = 0.0, defaultSampleType = "Urine"),
+            TestCatalogItem(name = "HbA1c", category = "Biochemistry", mrpRate = 600.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "Electrolytes", category = "Biochemistry", mrpRate = 700.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Total Bilirubin", category = "Biochemistry", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Direct Bilirubin", category = "Biochemistry", mrpRate = 75.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Indirect Bilirubin", category = "Biochemistry", mrpRate = 75.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "Calcium", category = "Biochemistry", mrpRate = 300.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "TSH", category = "Endocrinology", mrpRate = 300.0, b2bCost = 0.0, defaultSampleType = "Serum"),
+            TestCatalogItem(name = "MF Test", category = "Microbiology", mrpRate = 900.0, b2bCost = 0.0, defaultSampleType = "EDTA Blood"),
+            TestCatalogItem(name = "Blood Sugar (F) (PP)", category = "Biochemistry", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "Fluoride"),
+            TestCatalogItem(name = "R/E of Urine", category = "Clinical Pathology", mrpRate = 100.0, b2bCost = 0.0, defaultSampleType = "Urine"),
+            TestCatalogItem(name = "Vitamin D & B12", category = "Endocrinology", mrpRate = 2400.0, b2bCost = 0.0, defaultSampleType = "Serum")
+        )
+
+        fun rateListPartnerLabs(): List<PartnerLabItem> = listOf(
+            PartnerLabItem(name = "In-House Lab", contactPerson = "Center Technician", inHouse = true),
+            PartnerLabItem(name = "Serum Analysis Centre Pvt. Ltd.", contactPerson = "Processing Desk"),
+            PartnerLabItem(name = "Apollo Diagnostics", contactPerson = "Partner Desk"),
+            PartnerLabItem(name = "Pathkind Labs", contactPerson = "Partner Desk"),
+            PartnerLabItem(name = "Thyrocare Technologies Limited", contactPerson = "Regional Hub"),
+            PartnerLabItem(name = "HYPATHO LAB", contactPerson = "Partner Desk"),
+            PartnerLabItem(name = "Dr. Lal Path Labs", contactPerson = "Collection Desk"),
+            PartnerLabItem(name = "Redcliffe Labs", contactPerson = "Partner Desk"),
+            PartnerLabItem(name = "Neuberg Diagnostics", contactPerson = "Partner Desk"),
+            PartnerLabItem(name = "Healthplus Diagnostic", contactPerson = "Partner Desk")
+        )
+    }
 }

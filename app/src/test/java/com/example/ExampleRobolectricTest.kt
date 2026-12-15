@@ -188,4 +188,21 @@ class ExampleRobolectricTest {
         assertTrue(!FormatUtils.isLastMonth(dec, dec))
         assertTrue(FormatUtils.isLastMonth(decPrevYear, janPrev))
     }
+
+    @Test
+    fun `rate list catalog includes all 37 pdf tests and partner labs`() {
+        val catalog = com.example.data.repository.FirestoreLabRepository.rateListCatalog()
+        assertEquals(37, catalog.size)
+        assertEquals(37, catalog.map { it.name.trim().lowercase() }.distinct().size)
+
+        val ratesByName = catalog.associate { it.name to it.mrpRate }
+        assertEquals(300.0, ratesByName["CBC"] ?: -1.0, 0.01)
+        assertEquals(50.0, ratesByName["BS(R)"] ?: -1.0, 0.01)
+        assertEquals(700.0, ratesByName["KFT (Kidney Function Test)"] ?: -1.0, 0.01)
+        assertEquals(75.0, ratesByName["Direct Bilirubin"] ?: -1.0, 0.01)
+        assertEquals(2400.0, ratesByName["Vitamin D & B12"] ?: -1.0, 0.01)
+
+        val labs = com.example.data.repository.FirestoreLabRepository.rateListPartnerLabs()
+        assertEquals(10, labs.size)
+    }
 }

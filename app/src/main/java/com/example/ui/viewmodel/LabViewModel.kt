@@ -239,6 +239,9 @@ class LabViewModel(
                     _syncState.value = SyncState.Ready(initialCenterId)
                     observeActiveCenterChanges()
                     observeMemberListPropagation()
+                    launch {
+                        repository.syncRateListCatalogIfNeeded(initialCenterId)
+                    }
                 },
                 onFailure = { err ->
                     _syncState.value = SyncState.Error(err.localizedMessage ?: "Failed to initialize sync workspace.")
