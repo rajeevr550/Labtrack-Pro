@@ -45,6 +45,17 @@ object AppUpdateChecker {
     fun directApkUrl(repo: String = BuildConfig.GITHUB_REPO): String =
         "https://github.com/$repo/releases/download/$RELEASE_TAG/LabTrack-Pro.apk"
 
+    fun webAppUrl(repo: String = BuildConfig.GITHUB_REPO): String {
+        val parts = repo.split("/")
+        val owner = parts.getOrNull(0)?.lowercase().orEmpty()
+        val name = parts.getOrNull(1).orEmpty()
+        return if (owner.isNotBlank() && name.isNotBlank()) {
+            "https://$owner.github.io/$name/"
+        } else {
+            "https://rajeevr550.github.io/Labtrack-Pro/"
+        }
+    }
+
     fun parseGitHubReleaseUpdate(
         jsonBody: String,
         currentVersionCode: Int,

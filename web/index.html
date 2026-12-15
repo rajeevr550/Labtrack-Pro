@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LabTrack Pro — Web Workspace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Auth View -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-badge">
+        <span class="brand-icon" aria-hidden="true">🔬</span>
+        <div>
+          <h1>LabTrack Pro</h1>
+          <p class="muted">Diagnostic Center &amp; Sample Manager • Web Edition</p>
+        </div>
+      </div>
+      <p class="auth-copy">
+        Sign in with the same Google account used on your Android phones to live-sync patients,
+        samples, receipts, tests, and doctor commission statements across desktop &amp; mobile.
+      </p>
+      <button id="btn-google-signin" class="btn btn-primary btn-lg full-width">
+        <span>Sign in with Google</span>
+      </button>
+      <div id="auth-error" class="alert-error hidden"></div>
+      <p class="auth-hint">
+        Tip: If Google Sign-In shows <code>auth/unauthorized-domain</code>, add
+        <strong id="current-host-label">this domain</strong> in Firebase Console → Authentication → Settings → Authorized domains.
+      </p>
+    </div>
+  </div>
+
+  <!-- Loading View -->
+  <div id="loading-screen" class="auth-screen">
+    <div class="auth-card center-text">
+      <div class="spinner"></div>
+      <h2>Connecting to LabTrack Cloud…</h2>
+      <p class="muted">Syncing your diagnostic center workspace</p>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-mini">
+          <span class="brand-icon-sm" aria-hidden="true">🔬</span>
+          <div>
+            <div class="brand-title">LabTrack Pro</div>
+            <div id="sidebar-center-name" class="brand-sub">Diagnostic Center</div>
+          </div>
+        </div>
+        <div id="sync-code-pill" class="sync-pill" title="Center Sync Code">☁️ ------</div>
+      </div>
+
+      <nav class="nav-list" aria-label="Primary Navigation">
+        <button class="nav-item active" data-tab="overview">📊 Overview</button>
+        <button class="nav-item" data-tab="samples">🧪 Samples</button>
+        <button class="nav-item" data-tab="new-entry">➕ New Entry</button>
+        <button class="nav-item" data-tab="masters">⚙️ Masters &amp; Settings</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-user-email" class="user-email"></div>
+        <button id="btn-signout-sidebar" class="btn btn-outline btn-sm full-width">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Overview</h2>
+          <p id="page-subtitle" class="muted">Real-time diagnostic operations</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-quick-new" class="btn btn-primary">+ New Sample</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- OVERVIEW TAB -->
+        <section id="tab-overview" class="tab-panel active">
+          <div class="kpi-grid" id="kpi-grid"></div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Recent Samples</h3>
+              <button class="btn btn-ghost btn-sm" id="btn-view-all-samples">View All →</button>
+            </div>
+            <div id="recent-samples-list" class="stack-sm"></div>
+          </div>
+        </section>
+
+        <!-- SAMPLES TAB -->
+        <section id="tab-samples" class="tab-panel">
+          <div class="toolbar">
+            <input id="sample-search" type="search" class="input search-input" placeholder="Search patient, mobile, sample ID, doctor, lab…" />
+            <div class="chip-row" id="sample-filter-chips"></div>
+          </div>
+          <div id="samples-grid" class="samples-grid"></div>
+        </section>
+
+        <!-- NEW / EDIT ENTRY TAB -->
+        <section id="tab-new-entry" class="tab-panel">
+          <form id="sample-form" class="form-layout" novalidate>
+            <div class="card">
+              <div class="card-header">
+                <h3 id="entry-form-title">1. Patient Details</h3>
+                <button type="button" id="btn-cancel-edit" class="btn btn-ghost btn-sm hidden">Cancel Edit</button>
+              </div>
+              <div id="form-error" class="alert-error hidden"></div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Sample ID (Editable)</span>
+                  <div class="input-group">
+                    <input id="f-sample-id" type="text" class="input mono" maxlength="60" required />
+                    <button type="button" id="btn-reset-sample-id" class="btn btn-outline btn-sm" title="Auto ID">Auto</button>
+                  </div>
+                </label>
+                <label class="field">
+                  <span>Collection Date &amp; Time</span>
+                  <input id="f-collected-at" type="datetime-local" class="input" />
+                </label>
+              </div>
+              <div class="grid-3">
+                <label class="field span-2">
+                  <span>Patient Full Name *</span>
+                  <input id="f-patient-name" type="text" class="input" maxlength="120" placeholder="e.g., Ramesh Kumar Verma" required />
+                </label>
+                <label class="field">
+                  <span>Age *</span>
+                  <input id="f-age" type="number" class="input" min="1" max="130" placeholder="35" required />
+                </label>
+              </div>
+              <div class="grid-3">
+                <label class="field">
+                  <span>Gender</span>
+                  <select id="f-gender" class="input">
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Mobile (Optional)</span>
+                  <input id="f-mobile" type="tel" class="input" maxlength="10" placeholder="Optional • 10 digits" />
+                </label>
+                <label class="field">
+                  <span>Address / Village</span>
+                  <input id="f-address" type="text" class="input" maxlength="200" placeholder="Optional" />
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>2. Referral &amp; Doctor</h3>
+                <button type="button" id="btn-inline-add-doctor" class="btn btn-outline btn-sm">+ New Doctor</button>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Referred By Doctor</span>
+                  <select id="f-doctor" class="input"></select>
+                </label>
+                <label class="field">
+                  <span>Sent To Lab / Company</span>
+                  <select id="f-lab" class="input"></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>3. Test Selection &amp; Pricing (₹ INR)</h3>
+                <div class="row-gap">
+                  <button type="button" id="btn-pick-tests" class="btn btn-primary btn-sm">Select Tests</button>
+                  <button type="button" id="btn-add-custom-test" class="btn btn-outline btn-sm">+ Custom Test</button>
+                </div>
+              </div>
+              <div id="selected-tests-list" class="stack-sm"></div>
+              <hr class="divider" />
+              <div class="billing-summary">
+                <div class="grid-3">
+                  <label class="field">
+                    <span>Discount (₹)</span>
+                    <input id="f-discount" type="number" class="input mono" min="0" step="1" value="0" />
+                  </label>
+                  <label class="field">
+                    <span>Paid Amount (₹)</span>
+                    <input id="f-paid" type="number" class="input mono" min="0" step="1" value="0" />
+                  </label>
+                  <label class="field">
+                    <span>Payment Mode</span>
+                    <select id="f-payment-mode" class="input">
+                      <option value="Cash">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="Card">Card</option>
+                      <option value="Due">Due</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="totals-bar">
+                  <div class="row-gap">
+                    <button type="button" id="btn-full-paid" class="btn btn-ghost btn-sm">Full Paid</button>
+                    <button type="button" id="btn-full-due" class="btn btn-ghost btn-sm">Mark Full Due</button>
+                  </div>
+                  <div class="totals-nums">
+                    <div>Total: <strong id="sum-total" class="mono">₹0</strong></div>
+                    <div>Net Payable: <strong id="sum-net" class="mono">₹0</strong></div>
+                    <div>Balance Due: <strong id="sum-due" class="mono text-danger">₹0</strong></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>4. Specimen, Dispatch &amp; Remarks</h3>
+              <div class="chip-row" id="sample-type-chips"></div>
+              <div class="grid-2" style="margin-top: 12px;">
+                <label class="field">
+                  <span>Dispatch Status</span>
+                  <select id="f-dispatch" class="input">
+                    <option value="Received at Center">Received at Center</option>
+                    <option value="Dispatched to Lab">Dispatched to Lab</option>
+                    <option value="Report Received from Lab">Report Received from Lab</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Remarks / Notes (Optional)</span>
+                  <input id="f-notes" type="text" class="input" maxlength="500" placeholder="Optional clinical notes" />
+                </label>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" data-action="save" class="btn btn-outline btn-lg">💾 Save Sample</button>
+              <button type="submit" data-action="save-print" class="btn btn-primary btn-lg">🖨️ Save &amp; Print Slip</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- MASTERS & SETTINGS TAB -->
+        <section id="tab-masters" class="tab-panel">
+          <div class="subtabs" id="masters-subtabs">
+            <button class="subtab active" data-subtab="tests">Tests</button>
+            <button class="subtab" data-subtab="doctors">Doctors</button>
+            <button class="subtab" data-subtab="labs">Partner Labs</button>
+            <button class="subtab" data-subtab="sync">Sync &amp; Settings</button>
+          </div>
+
+          <div id="subtab-tests" class="subtab-panel active">
+            <div class="toolbar">
+              <input id="test-search" type="search" class="input search-input" placeholder="Search test catalog…" />
+              <button id="btn-add-master-test" class="btn btn-primary">+ Add Test</button>
+            </div>
+            <div id="tests-list" class="cards-grid"></div>
+          </div>
+
+          <div id="subtab-doctors" class="subtab-panel">
+            <div class="toolbar">
+              <div id="doctors-totals-banner" class="muted"></div>
+              <button id="btn-add-master-doctor" class="btn btn-primary">+ Add Doctor</button>
+            </div>
+            <div id="doctors-list" class="cards-grid"></div>
+          </div>
+
+          <div id="subtab-labs" class="subtab-panel">
+            <div class="toolbar">
+              <div class="muted">Partner labs &amp; forwarded B2B summary</div>
+              <button id="btn-add-master-lab" class="btn btn-primary">+ Add Lab</button>
+            </div>
+            <div id="labs-list" class="cards-grid"></div>
+          </div>
+
+          <div id="subtab-sync" class="subtab-panel">
+            <div class="grid-2">
+              <div class="card">
+                <h3>Cloud Center Sync (3+ Devices &amp; Web)</h3>
+                <p class="muted">Use this 6-character code on another phone or browser to join this exact center.</p>
+                <div class="sync-code-box">
+                  <span id="settings-sync-code" class="mono sync-code-large">------</span>
+                  <button id="btn-copy-sync-code" class="btn btn-outline btn-sm">Copy Code</button>
+                </div>
+                <div class="input-group" style="margin-top: 12px;">
+                  <input id="input-join-code" type="text" class="input mono" maxlength="6" placeholder="Enter 6-char Sync Code" />
+                  <button id="btn-join-center" class="btn btn-primary">Join Center</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Export to Excel / CSV</h3>
+                <p class="muted">Download your patient billing, doctor referral, and lab records as a CSV file.</p>
+                <div class="row-gap wrap" style="margin-top: 12px;">
+                  <button class="btn btn-outline" data-export="TODAY">Today's CSV</button>
+                  <button class="btn btn-outline" data-export="THIS_MONTH">This Month CSV</button>
+                  <button class="btn btn-primary" data-export="ALL">All Records CSV</button>
+                </div>
+              </div>
+
+              <div class="card span-2">
+                <h3>Center Profile (Printed on Receipts &amp; Statements)</h3>
+                <form id="center-settings-form" class="grid-2" style="margin-top: 10px;">
+                  <label class="field">
+                    <span>Center Name</span>
+                    <input id="s-center-name" type="text" class="input" maxlength="120" required />
+                  </label>
+                  <label class="field">
+                    <span>Center Phone</span>
+                    <input id="s-center-phone" type="text" class="input" maxlength="30" />
+                  </label>
+                  <label class="field span-2">
+                    <span>Center Address</span>
+                    <input id="s-center-address" type="text" class="input" maxlength="250" />
+                  </label>
+                  <div>
+                    <button type="submit" class="btn btn-primary">Save Center Profile</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Bar -->
+    <nav class="mobile-nav" aria-label="Mobile Navigation">
+      <button class="mobile-nav-item active" data-tab="overview">📊<span>Overview</span></button>
+      <button class="mobile-nav-item" data-tab="samples">🧪<span>Samples</span></button>
+      <button class="mobile-nav-item" data-tab="new-entry">➕<span>New</span></button>
+      <button class="mobile-nav-item" data-tab="masters">⚙️<span>Masters</span></button>
+    </nav>
+  </div>
+
+  <!-- Modal Host -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-dialog" class="modal-dialog"></div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
